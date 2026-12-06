@@ -66,6 +66,23 @@ export async function GET(request: Request) {
         orderBy: { channel: "asc" },
         include: {
           events: { orderBy: { createdAt: "desc" }, take: 20 },
+          /**
+           * ============================================================
+           *  גם המשימות, וגם אלה שבוטלו
+           * ============================================================
+           *
+           *  **זה מה שהיה חסר כדי לענות על "למה לא נשלח".**
+           *
+           *  הסיבה תמיד הייתה כתובה בשורת המשימה, בשדה
+           *  `lastError` - "הלקוח ענה", "ליד ברשימת
+           *  אי-פנייה", "ליד מכירה". אבל אף מסך לא הציג
+           *  אותה, ולכן מבחוץ זה נראה כאילו שום דבר לא
+           *  קרה.
+           */
+          jobs: {
+            orderBy: { runAt: "desc" },
+            take: 12,
+          },
           entries: {
             orderBy: { at: "desc" },
             take: 10,
@@ -82,6 +99,23 @@ export async function GET(request: Request) {
         },
         include: {
           events: { orderBy: { createdAt: "desc" }, take: 20 },
+          /**
+           * ============================================================
+           *  גם המשימות, וגם אלה שבוטלו
+           * ============================================================
+           *
+           *  **זה מה שהיה חסר כדי לענות על "למה לא נשלח".**
+           *
+           *  הסיבה תמיד הייתה כתובה בשורת המשימה, בשדה
+           *  `lastError` - "הלקוח ענה", "ליד ברשימת
+           *  אי-פנייה", "ליד מכירה". אבל אף מסך לא הציג
+           *  אותה, ולכן מבחוץ זה נראה כאילו שום דבר לא
+           *  קרה.
+           */
+          jobs: {
+            orderBy: { runAt: "desc" },
+            take: 12,
+          },
           entries: {
             orderBy: { at: "desc" },
             take: 10,
@@ -114,6 +148,32 @@ export async function GET(request: Request) {
             ערוץ: e.channelRef?.name ?? null,
             at: e.at.toISOString(),
           })),
+          /**
+           * ההודעות שהיו אמורות לצאת, ומה קרה להן בפועל.
+           */
+          משימות: lead.jobs.map((j) => ({
+            פעולה:
+              j.action === "send_template"
+                ? `שליחת ${j.templateName ?? "תבנית"}`
+                : j.action === "set_status"
+                  ? `מעבר ל"${j.targetStatus}"`
+                  : j.action,
+            מצב:
+              j.state === "done"
+                ? "בוצע"
+                : j.state === "pending"
+                  ? "ממתין"
+                  : j.state === "cancelled"
+                    ? "בוטל"
+                    : j.state === "running"
+                      ? "רץ עכשיו"
+                      : "נכשל",
+            מתוזמן_ל: j.runAt.toISOString(),
+            תוזמן_ב: (j.scheduledAt ?? j.createdAt).toISOString(),
+            רץ_ב: j.ranAt?.toISOString() ?? null,
+            ...(j.lastError ? { הסיבה: j.lastError } : {}),
+          })),
+
           events: lead.events.map((e) => {
             /**
              * המסקנה של מנוע החוקים, אם יש.

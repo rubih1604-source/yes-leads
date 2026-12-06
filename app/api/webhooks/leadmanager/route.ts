@@ -102,6 +102,15 @@ async function handle(request: Request) {
   };
 
   // 1. שומרים גולמי לפני הכל
+  /**
+   * המזהים שנוצרו, להחזרה בתשובה.
+   *
+   * מוצהרים כאן כדי שיהיו זמינים גם בשני המסלולים
+   * (ליד חדש / ליד קיים) וגם בתשובה בסוף.
+   */
+  let resultLeadId: string | null = null;
+  let resultEntryId: string | null = null;
+
   const log = await db.webhookLog.create({
     data: { source: "leadmanager", rawPayload: raw as Prisma.InputJsonObject },
   });
@@ -632,6 +641,8 @@ async function handle(request: Request) {
        * שזו מכירה - ואותה הגעה אחת נספרה כשתיים. זה מה
        * שהפך ליד של אלעד ל"כפול 2" אצלך.
        */
+      resultLeadId = lead.id;
+
       const firstEntry = await db.leadEntry
         .create({
           data: {
@@ -677,6 +688,8 @@ async function handle(request: Request) {
         isSale: goesToSale,
         at: new Date(),
       });
+
+      resultEntryId = firstEntry?.id ?? null;
 
       if (goesToSale && firstEntry) {
         await queueDelivery({
@@ -866,6 +879,8 @@ async function handle(request: Request) {
        * תגית "כפול" נספרת מתוך הכניסות של אותו ערוץ בלבד,
        * ולכן כניסה אצל אלעד לא תסמן לך כפול ברשימה שלך.
        */
+      resultLeadId = existing.id;
+
       if (!sameSubmission) {
         const entry = await db.leadEntry
           .create({
@@ -891,6 +906,8 @@ async function handle(request: Request) {
             },
           })
           .catch(() => null);
+
+        resultEntryId = entry?.id ?? null;
 
         // הגעה חדשה בערוץ המכירה = שליחה חדשה לקונה
         if (goesToSale && entry) {
@@ -1003,7 +1020,25 @@ async function handle(request: Request) {
       data: { processed: true },
     });
 
-    return NextResponse.json({ ok: true });
+    /**
+     * ============================================================
+     *  התשובה מחזירה את המזהים
+     * ============================================================
+     *
+     *  **תוספת, לא שינוי.** מי שקרא רק `ok` ממשיך לעבוד
+     *  בדיוק כמו קודם.
+     *
+     *  מי שצריך את זה הוא מסלול שמעביר את הליד הלאה אחרי
+     *  הקליטה - למשל ליד מהאתר שהולך לספק לפי הקטגוריה.
+     *  בלי המזהים הוא היה צריך לחפש את הליד בעצמו לפי
+     *  טלפון, וזה ניחוש: באותה שנייה יכולה להיכנס עוד
+     *  הגעה של אותו אדם.
+     */
+    return NextResponse.json({
+      ok: true,
+      leadId: resultLeadId,
+      entryId: resultEntryId,
+    });
   } catch (err) {
     await db.webhookLog.update({
       where: { id: log.id },

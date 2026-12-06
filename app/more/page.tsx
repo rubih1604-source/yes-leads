@@ -52,6 +52,12 @@ export default async function MorePage() {
           desc: "טופס משלך לכל פלטפורמה - עם מקור הגעה אוטומטי",
         },
         {
+          href: "/site",
+          glyph: "◈",
+          label: "אתר",
+          desc: "לידים מהאתר שלך — ניתוב לספק לפי קטגוריה וחברה",
+        },
+        {
           href: "/transfers",
           glyph: "⇄",
           label: "העברות לקונים",

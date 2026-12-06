@@ -61,6 +61,8 @@ export default function PublicLeadForm({
   existingMsg,
   consentText,
   requireConsent,
+  requireEmail,
+  requireSupplier,
 }: {
   formId: string;
   askSupplier: boolean;
@@ -69,6 +71,8 @@ export default function PublicLeadForm({
   existingMsg: string;
   consentText: string;
   requireConsent: boolean;
+  requireEmail: boolean;
+  requireSupplier: boolean;
 }) {
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");

@@ -75,7 +75,14 @@ async function runOne(jobId: string, summary: RunSummary) {
   // זה מה שמונע ביצוע כפול אם המריץ רץ פעמיים במקביל.
   const claimed = await db.scheduledJob.updateMany({
     where: { id: jobId, state: "pending" },
-    data: { state: "running" },
+    /**
+     * זמן ההתחלה נרשם יחד עם התפיסה.
+     *
+     * בלעדיו, שחזור משימות תקועות לא יכול להבדיל בין
+     * משימה שרצה חמש דקות לבין משימה שתוזמנה לפני שש
+     * שעות והתחילה ברגע זה.
+     */
+    data: { state: "running", startedAt: new Date() },
   });
   if (claimed.count === 0) return;
 
@@ -145,7 +152,15 @@ async function runOne(jobId: string, summary: RunSummary) {
     where: {
       leadId: lead.id,
       direction: "in",
-      createdAt: { gte: job.createdAt },
+      /**
+       * **מתי תוזמנה המשימה, ולא מתי נוצרה השורה.**
+       *
+       * השורה נוצרת פעם אחת לכל (ליד, חוק, שלב) ומאז רק
+       * מתעדכנת, ולכן `createdAt` שלה יכול להיות מלפני
+       * חודש. כששאלנו לפיו, הודעה ישנה של הלקוח ביטלה
+       * הודעה חדשה - והליד נראה תקין לגמרי.
+       */
+      createdAt: { gte: job.scheduledAt ?? job.createdAt },
     },
     orderBy: { createdAt: "desc" },
     select: { bodyText: true },
@@ -602,6 +617,186 @@ export async function runDueJobs(limit = 50): Promise<RunSummary> {
   }
 }
 
+/**
+ * ============================================================
+ *  שחזור משימות שנתקעו או נכשלו
+ * ============================================================
+ *
+ *  **זו התשובה ל"שולח ל-5 ואז 2 לא".**
+ *
+ *  שתי דרכים שבהן הודעה נעלמה בלי שתדע:
+ *
+ *   1. **משימה שנתקעה ב-"רץ"**. לפני ריצה המשימה נתפסת,
+ *      וזה מה שמונע שליחה כפולה. אבל אם התהליך מת באמצע -
+ *      רנדר מפעיל מחדש את השרת, בקשה נחתכת - היא נשארת
+ *      "רץ" לנצח: לא ממתינה ולכן לא תיבחר שוב, ולא
+ *      נכשלה ולכן אין התראה.
+ *
+ *   2. **שליחה שנכשלה פעם אחת**. סומנה "נכשלה" וזהו.
+ *      תקלת רשת של שנייה הפילה הודעה לתמיד.
+ *
+ *  שתיהן תלויות בתזמון, ולכן פגעו בחלק מההודעות ולא
+ *  באחרות - בדיוק האקראיות שתיארת.
+ */
+async function recoverJobs(summary: RunSummary) {
+  const {
+    decideStuck,
+    isPermanentFailure,
+    retryDelayMinutes,
+    STUCK_MINUTES,
+  } = await import("./job-recovery");
+
+  const now = new Date();
+
+  /* ---------- 1. משימות שנתקעו ב-"רץ" ---------- */
+  const stuck = await db.scheduledJob
+    .findMany({
+      where: {
+        state: "running",
+        startedAt: { lt: new Date(now.getTime() - STUCK_MINUTES * 60_000) },
+      },
+      take: 50,
+    })
+    .catch(() => []);
+
+  for (const job of stuck) {
+    /**
+     * **השאלה היחידה שמונעת שליחה כפולה.**
+     *
+     * המשימה יכלה להספיק לשלוח לפני שהתהליך מת. אם
+     * נרשמה הודעה יוצאת לאותו ליד עם אותה תבנית מאז
+     * התזמון - היא יצאה, ואין מה לשלוח שוב.
+     */
+    const already =
+      job.action === "send_template" && job.templateName
+        ? await db.message
+            .findFirst({
+              where: {
+                leadId: job.leadId,
+                direction: "out",
+                templateName: job.templateName,
+                createdAt: { gte: job.scheduledAt ?? job.createdAt },
+              },
+              select: { id: true },
+            })
+            .catch(() => null)
+        : null;
+
+    const verdict = decideStuck({
+      startedAt: job.startedAt,
+      now,
+      hasOutboundMessage: Boolean(already),
+    });
+
+    if (verdict === "leave") continue;
+
+    if (verdict === "mark_done") {
+      await db.scheduledJob
+        .update({
+          where: { id: job.id },
+          data: { state: "done", lastError: "ההודעה יצאה, הסבב נקטע אחריה" },
+        })
+        .catch(() => null);
+      continue;
+    }
+
+    await db.scheduledJob
+      .updateMany({
+        where: { id: job.id, state: "running" },
+        data: {
+          state: "pending",
+          runAt: now,
+          startedAt: null,
+          lastError: "הסבב נקטע באמצע - הוחזרה לתור",
+        },
+      })
+      .catch(() => null);
+
+    summary.details.push(`משימה ${job.id} נתקעה והוחזרה לתור`);
+  }
+
+  /* ---------- 2. שליחות שנכשלו ---------- */
+  const failed = await db.scheduledJob
+    .findMany({
+      where: { state: "failed", action: "send_template" },
+      orderBy: { runAt: "desc" },
+      take: 50,
+    })
+    .catch(() => []);
+
+  for (const job of failed) {
+    /** תבנית שלא קיימת לא תיפתר בניסיון חוזר */
+    if (isPermanentFailure(job.lastError)) continue;
+
+    const delay = retryDelayMinutes(job.attempts);
+
+    if (delay === null) {
+      /**
+       * נגמרו הניסיונות. **מתריעים פעם אחת** ומפסיקים -
+       * הודעה שנכשלת שוב ושוב צריכה את העיניים שלך, לא
+       * לולאה שתנסה לנצח.
+       */
+      if (!(job.lastError ?? "").includes("נגמרו הניסיונות")) {
+        await db.alert
+          .create({
+            data: {
+              leadId: job.leadId,
+              title: "הודעה לא יצאה אחרי כל הניסיונות",
+              body: `${job.templateName ?? "תבנית"} · ${job.attempts} ניסיונות · ${job.lastError ?? "שגיאה"}`,
+            },
+          })
+          .catch(() => null);
+
+        await db.scheduledJob
+          .update({
+            where: { id: job.id },
+            data: { lastError: `${job.lastError ?? "שגיאה"} · נגמרו הניסיונות` },
+          })
+          .catch(() => null);
+      }
+      continue;
+    }
+
+    /** אם ההודעה בכל זאת יצאה - לא מנסים שוב */
+    const already = job.templateName
+      ? await db.message
+          .findFirst({
+            where: {
+              leadId: job.leadId,
+              direction: "out",
+              templateName: job.templateName,
+              status: "accepted",
+              createdAt: { gte: job.scheduledAt ?? job.createdAt },
+            },
+            select: { id: true },
+          })
+          .catch(() => null)
+      : null;
+
+    if (already) {
+      await db.scheduledJob
+        .update({ where: { id: job.id }, data: { state: "done" } })
+        .catch(() => null);
+      continue;
+    }
+
+    await db.scheduledJob
+      .updateMany({
+        where: { id: job.id, state: "failed" },
+        data: {
+          state: "pending",
+          runAt: new Date(now.getTime() + delay * 60_000),
+          startedAt: null,
+        },
+      })
+      .catch(() => null);
+
+    summary.details.push(
+      `${job.templateName ?? "תבנית"}: ניסיון ${job.attempts + 1} בעוד ${delay} דק׳`
+    );
+  }
+}
+
 async function runDueJobsInner(limit = 50): Promise<RunSummary> {
   const summary: RunSummary = {
     picked: 0,
@@ -613,6 +808,17 @@ async function runDueJobsInner(limit = 50): Promise<RunSummary> {
     skipped: 0,
     details: [],
   };
+
+  /**
+   * ============================================================
+   *  שחזור רץ לפני הבחירה, לא אחריה
+   * ============================================================
+   *
+   *  משימה שנתקעה או נכשלה חוזרת לתור **לפני** שבוחרים
+   *  את המשימות של הסבב הזה, ולכן היא נתפסת כבר עכשיו
+   *  ולא בעוד דקה.
+   */
+  await recoverJobs(summary).catch(() => null);
 
   const due = await db.scheduledJob.findMany({
     where: { state: "pending", runAt: { lte: new Date() } },

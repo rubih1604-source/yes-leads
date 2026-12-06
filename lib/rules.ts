@@ -305,6 +305,7 @@ export async function scheduleForStatus(
           templateName: chosen,
           targetStatus: rule.targetStatus,
           runAt,
+          scheduledAt: new Date(),
         },
         update: {
           // תזמון מחדש אחרי שהסטטוס חזר לאותו ערך
@@ -315,6 +316,17 @@ export async function scheduleForStatus(
           state: "pending",
           attempts: 0,
           lastError: null,
+          /**
+           * **השורה שהייתה חסרה, וזה היה הבאג.**
+           *
+           * בלי לעדכן את זמן התזמון, בדיקת "האם הלקוח ענה
+           * מאז?" הייתה מסתכלת על רגע יצירת השורה - לפעמים
+           * מלפני חודש - וכל הודעה ישנה של הלקוח ביטלה
+           * הודעה חדשה, בשקט.
+           */
+          scheduledAt: new Date(),
+          ranAt: null,
+          startedAt: null,
         },
       });
       created++;
@@ -417,7 +429,61 @@ export async function applyStatusChange(params: {
 }) {
   const lead = await db.lead.findUnique({ where: { id: params.leadId } });
   if (!lead) return null;
-  if (lead.status === params.toStatus) return lead;
+
+  /**
+   * ============================================================
+   *  אותו סטטוס שוב - לא קורה כלום, וזה נרשם
+   * ============================================================
+   *
+   *  **נקודת שתיקה שלישית בשרשרת הזו.**
+   *
+   *  אם הליד כבר נמצא בסטטוס הזה, הפונקציה יוצאת מיד:
+   *  לא נוצרת משימה, לא נרשם אירוע, ואין שום סימן.
+   *  מבחוץ זה נראה בדיוק כמו תקלה - לחצת, לא קרה כלום.
+   *
+   *  היציאה עצמה נכונה: תזמון מחדש בכל לחיצה היה שולח
+   *  ללקוח אותה הודעה פעמיים. מה שהיה חסר זה להגיד
+   *  שזה מה שקרה - **ובעיקר להגיד לך אם אין בכלל משימה
+   *  ממתינה**, כי אז באמת לא תצא שום הודעה.
+   */
+  if (lead.status === params.toStatus) {
+    const pending = await db.scheduledJob
+      .count({ where: { leadId: lead.id, state: "pending" } })
+      .catch(() => 0);
+
+    await db.leadEvent
+      .create({
+        data: {
+          leadId: lead.id,
+          type: "rules_evaluated",
+          toStatus: params.toStatus,
+          actor: params.actor,
+          payload: {
+            conclusion:
+              pending > 0
+                ? `הליד כבר בסטטוס "${params.toStatus}" - לא תוזמן שוב, ויש ${pending} משימות ממתינות.`
+                : `הליד כבר בסטטוס "${params.toStatus}" ואין אף משימה ממתינה. שינוי לסטטוס אחר וחזרה יפעיל את החוקים מחדש.`,
+            decisions: [],
+            created: 0,
+          },
+        },
+      })
+      .catch(() => null);
+
+    if (pending === 0) {
+      await db.alert
+        .create({
+          data: {
+            leadId: lead.id,
+            title: "שינוי סטטוס שלא עשה כלום",
+            body: `${lead.firstName ?? ""} ${lead.phone} כבר היה בסטטוס "${params.toStatus}", ולכן לא תוזמנה שום הודעה. כדי להפעיל את החוקים מחדש: לשנות לסטטוס אחר ולחזור.`,
+          },
+        })
+        .catch(() => null);
+    }
+
+    return lead;
+  }
 
   const fromStatus = lead.status;
 
@@ -461,7 +527,27 @@ export async function applyStatusChange(params: {
   await fireStatusHook(lead.id, params.toStatus).catch(() => null);
 
   if (transfer?.transferred) {
-    // ליד של הקונה לא נכנס לאוטומציות שלך ולא לרשימת החזרה
+    /**
+     * ליד של הקונה לא נכנס לאוטומציות שלך ולא לרשימת
+     * החזרה - אבל זה נרשם, אחרת "העברתי סטטוס ולא יצאה
+     * הודעה" נראה בדיוק כמו תקלה.
+     */
+    await db.leadEvent
+      .create({
+        data: {
+          leadId: lead.id,
+          type: "rules_evaluated",
+          toStatus: params.toStatus,
+          actor: params.actor,
+          payload: {
+            conclusion: `הליד הועבר לקונה בסטטוס "${params.toStatus}", ולכן לא מקבל אוטומציות ממך.`,
+            decisions: [],
+            created: 0,
+          },
+        },
+      })
+      .catch(() => null);
+
     return updated;
   }
 

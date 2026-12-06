@@ -5,6 +5,7 @@ import {
   type SaleColumnKey,
 } from "./sale-report-columns";
 import { DEFAULT_DIALER } from "./dialer";
+import type { LeadEmailMode } from "./lead-email";
 
 export type AppSettings = {
   botEnabled: boolean;

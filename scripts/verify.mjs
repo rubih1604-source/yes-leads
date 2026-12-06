@@ -460,7 +460,7 @@ if (problems.length === 0) {
 }
 
 console.log(
-  "לא נבדק כאן: בדיקת טיפוסים אמיתית (tsc). היא דורשת התקנת תלויות.\n"
+  "לא נבדק כאן: בדיקת טיפוסים מלאה. שמות שלא הוכרזו כן נבדקים, בנפרד.\n"
 );
 
 process.exit(problems.length > 0 ? 1 : process.exitCode ?? 0);
