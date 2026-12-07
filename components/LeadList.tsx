@@ -6,6 +6,8 @@ import { useSearchParams } from "next/navigation";
 import { statusColor, type StatusDef } from "@/lib/statuses";
 import { displayPhone, dialPhone, phoneMatches, waLink } from "@/lib/phone";
 import { checkPhone, isBadPhone as badPhone } from "@/lib/phone-valid";
+import LeadStats from "@/components/LeadStats";
+import { summarize, inBucket, type Bucket } from "@/lib/lead-buckets";
 import { DEFAULT_ROW_FIELDS, type RowFieldKey } from "@/lib/row-fields";
 import { DEFAULT_DIALER } from "@/lib/dialer";
 import CallLink from "./CallLink";
@@ -57,7 +59,13 @@ type SavedFilters = {
 const EMPTY_FILTERS: SavedFilters = {
   status: [],
   campaign: null,
-  period: "all",
+  /**
+   * **החודש, ולא "הכל".**
+   *
+   * המספרים בסרגל אמורים לענות על "איך אני עומד עכשיו".
+   * "הכל" מערבב שנה שלמה ומטשטש בדיוק את מה שמעניין.
+   */
+  period: "month",
   q: "",
   from: "",
   to: "",
@@ -135,6 +143,28 @@ function readSaved(params: URLSearchParams): SavedFilters {
  *  עכשיו יש התחלה וסוף. null פירושו בלי גבול בצד הזה.
  *  הכל נמדד בשעון המקומי שלך, כי זה רץ בדפדפן.
  */
+/**
+ * שם התקופה, כפי שהיא מוצגת מתחת לסרגל.
+ *
+ * בלי זה אי אפשר לדעת על איזו תקופה המספרים מדברים -
+ * וסרגל שלא ברור על מה הוא מדבר מטעה יותר משהוא עוזר.
+ */
+export function periodLabel(
+  period: PeriodKey,
+  from: string,
+  to: string
+): string {
+  if (period === "today") return "היום";
+  if (period === "yesterday") return "אתמול";
+  if (period === "week") return "7 הימים האחרונים";
+  if (period === "month") return "החודש";
+  if (period === "last_month") return "חודש שעבר";
+  if (period === "custom") {
+    return from || to ? `${from || "…"} — ${to || "…"}` : "טווח מותאם";
+  }
+  return "כל הזמן";
+}
+
 export function periodRange(
   period: PeriodKey,
   from: string,
@@ -241,6 +271,9 @@ export default function LeadList({
   const [filter, setFilter] = useState<string[]>(initial.status);
   const [campaign, setCampaign] = useState<string | null>(initial.campaign);
   const [period, setPeriod] = useState<PeriodKey>(initial.period);
+
+  /** הקובייה שנלחצה בסרגל. null = כל הלידים */
+  const [bucket, setBucket] = useState<Bucket | null>(null);
   const [rangeFrom, setRangeFrom] = useState(initial.from);
   const [rangeTo, setRangeTo] = useState(initial.to);
 
@@ -497,6 +530,39 @@ export default function LeadList({
     });
   }, [leads, removed, query, filter, campaign, period, rangeFrom, rangeTo]);
 
+  /**
+   * ============================================================
+   *  הסרגל נספר **לפני** סינון הקובייה
+   * ============================================================
+   *
+   *  אחרת לחיצה על "לא רלוונטיים" הייתה משנה את הסרגל
+   *  עצמו ל-100%, והמספרים היו רצים מתחת לאצבע.
+   */
+  const summary = useMemo(
+    () =>
+      summarize(
+        visible.map((lead) => ({
+          status: lead.status,
+          badPhone: badPhone(lead.phone),
+        }))
+      ),
+    [visible]
+  );
+
+  /** מה שמוצג בפועל ברשימה, אחרי בחירת קובייה */
+  const shown = useMemo(
+    () =>
+      bucket
+        ? visible.filter((lead) =>
+            inBucket(
+              { status: lead.status, badPhone: badPhone(lead.phone) },
+              bucket
+            )
+          )
+        : visible,
+    [visible, bucket]
+  );
+
   /** הקמפיינים שיש בפועל, לפי כמות לידים */
   const campaigns = useMemo(() => {
     const counts = new Map<string, number>();
@@ -582,9 +648,9 @@ export default function LeadList({
         <h1>
           לידים
           <span className="count">
-            {visible.length === leads.length
+            {shown.length === leads.length
               ? `${leads.length}`
-              : `${visible.length} מתוך ${leads.length}`}
+              : `${shown.length} מתוך ${leads.length}`}
           </span>
         </h1>
         <input
@@ -593,6 +659,15 @@ export default function LeadList({
           inputMode="search"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
+        />
+      </div>
+
+      <div style={{ padding: "0 16px" }}>
+        <LeadStats
+          summary={summary}
+          active={bucket}
+          onPick={setBucket}
+          periodLabel={periodLabel(period, rangeFrom, rangeTo)}
         />
       </div>
 
@@ -906,27 +981,27 @@ export default function LeadList({
         </div>
       )}
 
-      {visible.length > 0 && templates.length > 0 && (
+      {shown.length > 0 && templates.length > 0 && (
         <div style={{ margin: "0 16px 8px" }}>
           <button
             className="btn"
             style={{ height: 40, fontSize: 14 }}
             onClick={() =>
               setSelected(
-                selected.size === visible.length
+                selected.size === shown.length
                   ? new Set()
-                  : new Set(visible.map((l) => l.id))
+                  : new Set(shown.map((l) => l.id))
               )
             }
           >
-            {selected.size === visible.length
+            {selected.size === shown.length
               ? "בטל בחירת הכל"
-              : `בחר את כל ${visible.length} המוצגים`}
+              : `בחר את כל ${shown.length} המוצגים`}
           </button>
         </div>
       )}
 
-      {visible.length > 0 && (
+      {shown.length > 0 && (
         <div className="card" style={{ padding: 14 }}>
           <div
             style={{
@@ -938,7 +1013,7 @@ export default function LeadList({
           >
             <div style={{ flex: 1, minWidth: 160 }}>
               <div style={{ fontWeight: 600, fontSize: 14 }}>
-                ייצוא {visible.length} הלידים המסוננים
+                ייצוא {shown.length} הלידים המסוננים
               </div>
               <div style={{ fontSize: 12.5, color: "#98a2b3", marginTop: 2 }}>
                 {filter.length > 0
@@ -999,7 +1074,7 @@ export default function LeadList({
         </div>
       )}
 
-      {visible.length === 0 ? (
+      {shown.length === 0 ? (
         <div className="empty">
           <strong>אין לידים להצגה</strong>
           {anyFilter
@@ -1008,7 +1083,7 @@ export default function LeadList({
         </div>
       ) : (
         <div className="list">
-          {visible.map((lead) => {
+          {shown.map((lead) => {
             const name =
               `${lead.firstName ?? ""} ${lead.lastName ?? ""}`.trim() ||
               displayPhone(lead.phone);
