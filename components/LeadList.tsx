@@ -7,6 +7,7 @@ import { statusColor, type StatusDef } from "@/lib/statuses";
 import { displayPhone, dialPhone, phoneMatches, waLink } from "@/lib/phone";
 import { checkPhone, isBadPhone as badPhone } from "@/lib/phone-valid";
 import LeadStats from "@/components/LeadStats";
+import CampaignPicker, { type CampaignRow } from "@/components/CampaignPicker";
 import { summarize, inBucket, type Bucket } from "@/lib/lead-buckets";
 import { DEFAULT_ROW_FIELDS, type RowFieldKey } from "@/lib/row-fields";
 import { DEFAULT_DIALER } from "@/lib/dialer";
@@ -274,6 +275,51 @@ export default function LeadList({
 
   /** הקובייה שנלחצה בסרגל. null = כל הלידים */
   const [bucket, setBucket] = useState<Bucket | null>(null);
+
+  /**
+   * שמות הקמפיינים שהוסתרו.
+   *
+   * נשמר בשרת ולא בדפדפן, כדי שההסתרה תהיה זהה גם בנייד
+   * וגם במחשב - אחרת היית מסתיר במחשב ורואה את זה שוב
+   * בטלפון.
+   */
+  const [archived, setArchived] = useState<Set<string>>(new Set());
+
+  useEffect(() => {
+    let alive = true;
+
+    fetch("/api/campaigns")
+      .then((r) => r.json())
+      .then((d) => {
+        if (alive && Array.isArray(d.archived)) {
+          setArchived(new Set(d.archived as string[]));
+        }
+      })
+      .catch(() => null);
+
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  /** מסתיר או מחזיר קמפיין. המסך מתעדכן מיד, בלי להמתין לשרת */
+  async function archiveCampaign(name: string, hide: boolean) {
+    setArchived((prev) => {
+      const next = new Set(prev);
+      if (hide) next.add(name);
+      else next.delete(name);
+      return next;
+    });
+
+    /** קמפיין שהוסתר ועדיין מסונן - מנקים, אחרת הרשימה נשארת ריקה */
+    if (hide && campaign === name) setCampaign(null);
+
+    await fetch("/api/campaigns", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, active: !hide }),
+    }).catch(() => null);
+  }
   const [rangeFrom, setRangeFrom] = useState(initial.from);
   const [rangeTo, setRangeTo] = useState(initial.to);
 
@@ -564,16 +610,48 @@ export default function LeadList({
   );
 
   /** הקמפיינים שיש בפועל, לפי כמות לידים */
-  const campaigns = useMemo(() => {
-    const counts = new Map<string, number>();
+  /**
+   * ============================================================
+   *  הקמפיינים, עם תאריכים
+   * ============================================================
+   *
+   *  **המיון הוא לפי הליד האחרון ולא לפי כמות.**
+   *
+   *  קודם הרשימה הייתה ממוינת לפי כמות לידים, ואז קמפיין
+   *  ענק מלפני חצי שנה ישב בראש בזמן שמה שהעלית הבוקר
+   *  נקבר באמצע. מה שרץ עכשיו הוא מה שאתה מחפש.
+   */
+  const campaigns = useMemo<CampaignRow[]>(() => {
+    const map = new Map<
+      string,
+      { count: number; first: number; last: number }
+    >();
+
     for (const lead of leads) {
       if (!lead.campaign) continue;
-      counts.set(lead.campaign, (counts.get(lead.campaign) ?? 0) + 1);
+
+      const at = new Date(lead.intakeAt).getTime();
+      const row = map.get(lead.campaign);
+
+      if (row) {
+        row.count++;
+        if (at < row.first) row.first = at;
+        if (at > row.last) row.last = at;
+      } else {
+        map.set(lead.campaign, { count: 1, first: at, last: at });
+      }
     }
-    return Array.from(counts.entries())
-      .map(([name, count]) => ({ name, count }))
-      .sort((a, b) => b.count - a.count);
-  }, [leads]);
+
+    return Array.from(map.entries())
+      .map(([name, v]) => ({
+        name,
+        count: v.count,
+        firstAt: new Date(v.first).toISOString(),
+        lastAt: new Date(v.last).toISOString(),
+        archived: archived.has(name),
+      }))
+      .sort((a, b) => b.lastAt.localeCompare(a.lastAt));
+  }, [leads, archived]);
 
   /** סיכום מהיר לקמפיין הנבחר - האם הוא שווה את הכסף */
   const campaignSummary = useMemo(() => {
@@ -1275,45 +1353,14 @@ export default function LeadList({
       )}
 
       {campaignOpen && (
-        <div
-          className="sheet-backdrop"
-          onClick={(e) => e.target === e.currentTarget && setCampaignOpen(false)}
-        >
-          <div className="sheet">
-            <h3>סינון לפי קמפיין</h3>
-
-            <button
-              className="status-option"
-              data-current={campaign === null}
-              onClick={() => {
-                setCampaign(null);
-                setCampaignOpen(false);
-              }}
-            >
-              <span>כל הקמפיינים</span>
-              <span style={{ marginInlineStart: "auto", color: "#98a2b3" }}>
-                {leads.length}
-              </span>
-            </button>
-
-            {campaigns.map((c) => (
-              <button
-                key={c.name}
-                className="status-option"
-                data-current={campaign === c.name}
-                onClick={() => {
-                  setCampaign(c.name);
-                  setCampaignOpen(false);
-                }}
-              >
-                <span style={{ textAlign: "start" }}>{c.name}</span>
-                <span style={{ marginInlineStart: "auto", color: "#98a2b3" }}>
-                  {c.count}
-                </span>
-              </button>
-            ))}
-          </div>
-        </div>
+        <CampaignPicker
+          campaigns={campaigns}
+          selected={campaign}
+          onSelect={setCampaign}
+          onArchive={archiveCampaign}
+          onClose={() => setCampaignOpen(false)}
+          totalLabel={`${leads.length} לידים`}
+        />
       )}
 
       {sheetFor && (

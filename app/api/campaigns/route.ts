@@ -5,6 +5,24 @@ import { clearChannelCache } from "@/lib/channels";
 
 export const dynamic = "force-dynamic";
 
+/**
+ * שמות הקמפיינים שהוסתרו מהרשימות.
+ *
+ * מוחזר כרשימת שמות ולא כאובייקטים: הצד השני מצליב מול
+ * שמות שמגיעים מהלידים, ואין לו שימוש בשאר השדות.
+ */
+export async function GET() {
+  if (!isLoggedIn()) {
+    return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  }
+
+  const rows = await db.campaign
+    .findMany({ where: { active: false }, select: { name: true } })
+    .catch(() => []);
+
+  return NextResponse.json({ archived: rows.map((r) => r.name) });
+}
+
 /** קמפיין = קטגוריה שבתוכה ערוצים */
 export async function POST(request: Request) {
   if (!isLoggedIn()) {
@@ -46,7 +64,47 @@ export async function PATCH(request: Request) {
   const body = await request.json().catch(() => ({}));
   const id = typeof body.id === "string" ? body.id : "";
 
-  if (!id) return NextResponse.json({ error: "חסר מזהה" }, { status: 400 });
+  /**
+   * ============================================================
+   *  ארכיון לפי שם, ולא רק לפי מזהה
+   * ============================================================
+   *
+   *  **למה זה נדרש.** שמות הקמפיינים ברשימת הלידים מגיעים
+   *  מפייסבוק כטקסט חופשי, ולרובם אין שורה בטבלת
+   *  הקמפיינים בכלל. בלי המסלול הזה אי אפשר היה להסתיר
+   *  בדיוק את מה שעמוס - קמפיינים ישנים שמעולם לא נרשמו.
+   *
+   *  **זה לא מנגנון שני.** הוא כותב לאותו שדה `active`
+   *  שכבר קיים, ויוצר שורה רק אם היא חסרה. קמפיין מוסתר
+   *  הוא קמפיין לא פעיל, וזו אותה משמעות בדיוק.
+   */
+  if (!id) {
+    const name = typeof body.name === "string" ? body.name.trim() : "";
+
+    if (!name || typeof body.active !== "boolean") {
+      return NextResponse.json(
+        { error: "צריך מזהה, או שם ומצב" },
+        { status: 400 }
+      );
+    }
+
+    const existing = await db.campaign
+      .findUnique({ where: { name } })
+      .catch(() => null);
+
+    if (existing) {
+      await db.campaign
+        .update({ where: { id: existing.id }, data: { active: body.active } })
+        .catch(() => null);
+    } else {
+      await db.campaign
+        .create({ data: { name, active: body.active } })
+        .catch(() => null);
+    }
+
+    clearChannelCache();
+    return NextResponse.json({ ok: true });
+  }
 
   const data: Record<string, unknown> = {};
   if (typeof body.name === "string" && body.name.trim()) {

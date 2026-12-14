@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import CampaignPicker, { type CampaignRow } from "@/components/CampaignPicker";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { displayPhone } from "@/lib/phone";
@@ -114,6 +115,7 @@ export default function LeadSalesScreen({
 
   const [tab, setTab] = useState<"leads" | "campaigns" | "buyers">("leads");
   const [filter, setFilter] = useState<string | null>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const router = useRouter();
@@ -189,6 +191,84 @@ export default function LeadSalesScreen({
     setPicked(new Set());
     setDeleteNote(`נמחקו ${data?.["נמחקו"] ?? ids.length} לידים.`);
   }
+
+  /**
+   * ============================================================
+   *  רשימת הקמפיינים לבחירה
+   * ============================================================
+   *
+   *  **כולל קמפיינים שלא נרשמו, וזה העיקר.**
+   *
+   *  קודם הרשימה הוצגה רק מתוך קמפייני המכירה הרשומים.
+   *  קמפיין חדש שהעלית בפייסבוק ועוד לא רשמת כאן **לא
+   *  הופיע כלל** - ולכן לא יכולת לסנן לפיו, למרות
+   *  שהלידים שלו כבר יושבים ברשימה מולך.
+   *
+   *  התאריכים נגזרים מהכניסות עצמן, ולכן הם נכונים גם
+   *  לקמפיין שלא רשום בשום מקום.
+   */
+  const pickerRows = useMemo<CampaignRow[]>(() => {
+    const map = new Map<
+      string,
+      { count: number; first: number; last: number }
+    >();
+
+    for (const entry of entries) {
+      const name = entry.campaign;
+      if (!name) continue;
+
+      const at = new Date(entry.at).getTime();
+      const row = map.get(name);
+
+      if (row) {
+        row.count++;
+        if (at < row.first) row.first = at;
+        if (at > row.last) row.last = at;
+      } else {
+        map.set(name, { count: 1, first: at, last: at });
+      }
+    }
+
+    const prices = new Map(campaigns.map((c) => [c.name, c.pricePerLead]));
+
+    /** קמפיין רשום בלי לידים בטווח עדיין מוצג, כדי שלא ייעלם */
+    for (const c of campaigns) {
+      if (!map.has(c.name)) {
+        map.set(c.name, { count: 0, first: NaN, last: NaN });
+      }
+    }
+
+    return Array.from(map.entries())
+      .map(([name, v]) => ({
+        name,
+        count: v.count,
+        firstAt: Number.isNaN(v.first) ? null : new Date(v.first).toISOString(),
+        lastAt: Number.isNaN(v.last) ? null : new Date(v.last).toISOString(),
+        note: prices.has(name) ? money(prices.get(name) ?? 0) : "לא רשום",
+      }))
+      .sort((a, b) => (b.lastAt ?? "").localeCompare(a.lastAt ?? ""));
+  }, [entries, campaigns]);
+
+  /**
+   * ============================================================
+   *  המספרים עוקבים אחרי הבחירה
+   * ============================================================
+   *
+   *  **זה מה שלא עבד.** בחרת קמפיין, הרשימה למטה הסתננה,
+   *  והקוביות למעלה המשיכו להראות את החודש כולו. מספר
+   *  שלא תואם את מה שרואים מתחתיו גרוע ממספר שלא קיים.
+   */
+  const existingVisible = useMemo(() => {
+    const count = visible.filter((e) => e.existingCustomer).length;
+
+    return {
+      count,
+      percent:
+        visible.length > 0
+          ? Math.round((count / visible.length) * 1000) / 10
+          : 0,
+    };
+  }, [visible]);
 
   const filteredRevenue = useMemo(
     () => visible.reduce((s, e) => s + (e.billable ? e.price : 0), 0),
@@ -608,28 +688,35 @@ export default function LeadSalesScreen({
       {campaigns.length > 0 && (
         <div className="stat-grid">
           <div className="stat">
-            <div className="stat-num">{totalMonth}</div>
+            <div className="stat-num">{filter ? visible.length : totalMonth}</div>
             <div className="stat-label">לידים</div>
           </div>
           <div className="stat">
             <div className="stat-num" style={{ color: "#12805c" }}>
-              {money(revenueMonth)}
+              {money(filter ? filteredRevenue : revenueMonth)}
             </div>
             <div className="stat-label">לתשלום</div>
           </div>
           <div className="stat">
             <div
               className="stat-num"
-              style={{ color: existingTotal.percent > 25 ? "#b54708" : undefined }}
+              style={{
+                color:
+                  (filter ? existingVisible : existingTotal).percent > 25
+                    ? "#b54708"
+                    : undefined,
+              }}
             >
-              {existingTotal.count}
+              {(filter ? existingVisible : existingTotal).count}
             </div>
             <div className="stat-label">
-              לקוחות קיימים · {existingTotal.percent}%
+              לקוחות קיימים · {(filter ? existingVisible : existingTotal).percent}%
             </div>
           </div>
           <div className="stat">
-            <div className="stat-num">{excludedTotal}</div>
+            <div className="stat-num">
+              {filter ? excludedCount : excludedTotal}
+            </div>
             <div className="stat-label">לא לחיוב</div>
           </div>
         </div>
@@ -657,28 +744,47 @@ export default function LeadSalesScreen({
       {/* ---------- לידים ---------- */}
       {tab === "leads" && (
         <>
-          {campaigns.length > 0 && (
-            <div className="filters">
+          {pickerRows.length > 0 && (
+            <div style={{ display: "flex", gap: 8, margin: "10px 0 4px" }}>
               <button
-                className="chip"
-                data-active={filter === null}
-                onClick={() => setFilter(null)}
+                className="btn"
+                onClick={() => setPickerOpen(true)}
+                style={{
+                  flex: 1,
+                  textAlign: "start",
+                  fontSize: 14,
+                  ...(filter
+                    ? {
+                        borderColor: "#1b4d8f",
+                        background: "#f5f9ff",
+                        fontWeight: 600,
+                      }
+                    : {}),
+                }}
               >
-                כל הקמפיינים
-              </button>
-              {campaigns.map((c) => (
-                <button
-                  key={c.id}
-                  className="chip"
-                  data-active={filter === c.name}
-                  onClick={() => setFilter(filter === c.name ? null : c.name)}
+                {filter ?? "כל הקמפיינים"}
+                <span
+                  style={{
+                    marginInlineStart: 6,
+                    color: "#98a2b3",
+                    fontSize: 12.5,
+                  }}
                 >
-                  {c.name}
-                  <span style={{ opacity: 0.55, marginInlineStart: 5 }}>
-                    {money(c.pricePerLead)}
-                  </span>
+                  {filter
+                    ? `${visible.length} לידים`
+                    : `${pickerRows.length} קמפיינים`}
+                </span>
+              </button>
+
+              {filter ? (
+                <button
+                  className="btn"
+                  onClick={() => setFilter(null)}
+                  style={{ fontSize: 13 }}
+                >
+                  נקה
                 </button>
-              ))}
+              ) : null}
             </div>
           )}
 
@@ -1334,6 +1440,17 @@ export default function LeadSalesScreen({
           )}
         </>
       )}
+      {pickerOpen && (
+        <CampaignPicker
+          campaigns={pickerRows}
+          selected={filter}
+          onSelect={setFilter}
+          onClose={() => setPickerOpen(false)}
+          title="קמפיין למכירה"
+          totalLabel={`${entries.length} לידים`}
+        />
+      )}
+
     </>
   );
 }
