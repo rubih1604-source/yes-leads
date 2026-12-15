@@ -210,7 +210,7 @@ export async function POST(request: Request) {
 
     const at = new Date();
 
-    const payload = buildCapiEvent({
+    const payload = await buildCapiEvent({
       eventName: STAGES.relevant.event,
       at,
       leadCreatedAt: lead.intakeAt,

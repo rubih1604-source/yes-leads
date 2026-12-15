@@ -169,7 +169,7 @@ export async function queueCapiEvent(leadId: string): Promise<QueueVerdict> {
 
   const at = new Date();
 
-  const payload = buildCapiEvent({
+  const payload = await buildCapiEvent({
     eventName: stage.event,
     at,
     leadCreatedAt: lead.intakeAt ?? lead.createdAt,

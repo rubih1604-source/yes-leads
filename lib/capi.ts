@@ -42,7 +42,34 @@
  *  מסד, וכדי שהתור ישב במקום אחד (`capi-queue`).
  */
 
-import { createHash } from "node:crypto";
+/**
+ * ============================================================
+ *  למה אין כאן שום ייבוא של crypto
+ * ============================================================
+ *
+ *  **בנייה שלמה נפלה ברנדר בגלל חמישה תווים.**
+ *
+ *  כאן היה `import { createHash } from "node:crypto"`. הוא
+ *  עבר את כל הבדיקות המקומיות - הן רצות ישירות בנוד -
+ *  ונפל רק בשלב שבו וובפאק של נקסט אורז את הקוד:
+ *
+ *      UnhandledSchemeError: Reading from "node:crypto"
+ *      is not handled by plugins
+ *
+ *  הקובץ הזה נגרר אל חבילת המנוע דרך `rules`, ולכן הוא
+ *  עובר דרך וובפאק ולא רץ כקוד נוד רגיל.
+ *
+ *  **התיקון הקל היה לכתוב `"crypto"` בלי הקידומת.** הוא
+ *  כנראה היה עובד - אבל אף קובץ אחר בחבילת המנוע לא
+ *  מייבא מודול של נוד, ולכן לא הייתה לי שום הוכחה. ניחוש
+ *  שני באותו יום הוא לא בדיקה.
+ *
+ *  לכן התלות הוסרה לגמרי: `crypto.subtle` הוא תקן ווב
+ *  שקיים בנוד, בדפדפן ובכל סביבת ריצה, הוא **גלובלי
+ *  ולא ייבוא**, ולכן אין שום דבר שוובפאק צריך לפתור.
+ *
+ *  המחיר היחיד: הגיבוב אסינכרוני. זה כל ההבדל.
+ */
 import { fetchWithTimeout } from "./fetch-timeout";
 import { bucketOf, type Bucket, type LeadLike } from "./lead-buckets";
 import { DEFAULT_STATUSES, type StatusDef } from "./statuses";
@@ -106,11 +133,18 @@ export function stageLabel(event: string): string {
  * גיבובים שונים, והשני פשוט לא יימצא אצלה. לכן הנרמול
  * קודם לגיבוב תמיד.
  */
-export function sha256(value: string): string {
-  return createHash("sha256").update(value, "utf8").digest("hex");
+export async function sha256(value: string): Promise<string> {
+  const bytes = new TextEncoder().encode(value);
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", bytes);
+
+  return [...new Uint8Array(digest)]
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
 }
 
-export function hashEmail(email: string | null | undefined): string | null {
+export async function hashEmail(
+  email: string | null | undefined
+): Promise<string | null> {
   const clean = (email ?? "").trim().toLowerCase();
   if (!clean || !clean.includes("@")) return null;
   return sha256(clean);
@@ -121,13 +155,17 @@ export function hashEmail(email: string | null | undefined): string | null {
  * 972521234567. זו בדיוק הצורה ש-`waDigits` כבר מייצר,
  * ולכן אין כאן מנרמל שני שיתחיל זהה ויסטה ממנו.
  */
-export function hashPhone(phone: string | null | undefined): string | null {
+export async function hashPhone(
+  phone: string | null | undefined
+): Promise<string | null> {
   const digits = waDigits(phone);
   if (digits.length < 9) return null;
   return sha256(digits);
 }
 
-export function hashName(name: string | null | undefined): string | null {
+export async function hashName(
+  name: string | null | undefined
+): Promise<string | null> {
   const clean = (name ?? "").trim().toLowerCase();
   if (!clean) return null;
   return sha256(clean);
@@ -221,21 +259,23 @@ export function tooOld(at: Date, now: Date = new Date()): boolean {
   return now.getTime() - at.getTime() > MAX_AGE_DAYS * 24 * 60 * 60 * 1000;
 }
 
-export function buildCapiEvent(args: {
+export async function buildCapiEvent(args: {
   eventName: string;
   at: Date;
   person: CapiPerson;
   leadCreatedAt?: Date | null;
-}): CapiEventBody {
+}): Promise<CapiEventBody> {
   const user_data: Record<string, unknown> = {
     /** מחרוזת, לא מספר. ראה ההסבר למעלה. */
     lead_id: args.person.fbLeadId,
   };
 
-  const em = hashEmail(args.person.email);
-  const ph = hashPhone(args.person.phone);
-  const fn = hashName(args.person.firstName);
-  const ln = hashName(args.person.lastName);
+  const [em, ph, fn, ln] = await Promise.all([
+    hashEmail(args.person.email),
+    hashPhone(args.person.phone),
+    hashName(args.person.firstName),
+    hashName(args.person.lastName),
+  ]);
 
   if (em) user_data.em = [em];
   if (ph) user_data.ph = [ph];

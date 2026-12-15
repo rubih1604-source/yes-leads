@@ -31,6 +31,7 @@ import {
   isPermanentCapiError,
   leadIdFromExtra,
   readCapiResponse,
+  sha256,
   shouldSend,
   stageLabel,
   stageOf,
@@ -42,16 +43,37 @@ import { CAT_CLOSED, DEFAULT_STATUSES, type StatusDef } from "../lib/statuses";
 let passed = 0;
 let failed = 0;
 
-function test(name: string, fn: () => void) {
-  try {
-    fn();
-    passed++;
-    console.log(`  ✓ ${name}`);
-  } catch (err) {
-    failed++;
-    console.error(`  ✗ ${name}`);
-    console.error("     " + (err instanceof Error ? err.message : String(err)));
-  }
+/**
+ * ============================================================
+ *  הבדיקות נצברות ורצות בסוף, אחת אחרי השנייה
+ * ============================================================
+ *
+ *  **למה לא פשוט לקרוא לפונקציה ישר.** הגיבוב עבר
+ *  ל-`crypto.subtle`, שהוא אסינכרוני, והקובץ הזה רץ
+ *  כ-CommonJS - שם אין `await` ברמה העליונה.
+ *
+ *  לכן כל בדיקה נרשמת לרשימה, והתור רץ בסוף לפי הסדר. גם
+ *  כותרות הקטעים נרשמות לתור, אחרת כולן היו מודפסות
+ *  לפני התוצאה הראשונה והפלט היה מתערבב.
+ */
+const steps: Array<() => void | Promise<void>> = [];
+
+function section(title: string) {
+  steps.push(() => console.log(`\n${title}`));
+}
+
+function test(name: string, fn: () => void | Promise<void>) {
+  steps.push(async () => {
+    try {
+      await fn();
+      passed++;
+      console.log(`  ✓ ${name}`);
+    } catch (err) {
+      failed++;
+      console.error(`  ✗ ${name}`);
+      console.error("     " + (err instanceof Error ? err.message : String(err)));
+    }
+  });
 }
 
 const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
@@ -59,9 +81,9 @@ const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
 /* ============================================================
  *  1. מזהה הליד
  * ========================================================= */
-console.log("\nמזהה הליד של מטא");
+section("מזהה הליד של מטא");
 
-test("**מזהה בן 17 ספרות נשאר שלם ולא הופך למספר**", () => {
+test("**מזהה בן 17 ספרות נשאר שלם ולא הופך למספר**", async () => {
   /**
    * זו הבדיקה החשובה ביותר בקובץ. 17 ספרות חורגות מהטווח
    * המדויק של מספר בג'אווהסקריפט, ולכן המרה למספר מוחקת
@@ -73,7 +95,7 @@ test("**מזהה בן 17 ספרות נשאר שלם ולא הופך למספר**
   const cleaned = cleanLeadId(id);
   assert.equal(cleaned, id, "המזהה השתנה");
 
-  const event = buildCapiEvent({
+  const event = await buildCapiEvent({
     eventName: "Converted",
     at: new Date("2026-12-15T10:00:00Z"),
     person: { fbLeadId: cleaned as string, phone: "0521234567" },
@@ -111,7 +133,7 @@ test("המזהה נמשך מהשדות הנוספים של הליד", () => {
 /* ============================================================
  *  2. מיפוי השלבים
  * ========================================================= */
-console.log("\nאיזה שלב נשלח לכל סטטוס");
+section("איזה שלב נשלח לכל סטטוס");
 
 test("ארבעת השלבים ממופים כמו שסוכם", () => {
   const expected: Record<string, string> = {
@@ -179,7 +201,7 @@ test("התוויות בעברית מכסות את כל השמות", () => {
 /* ============================================================
  *  3. אין שליחה כפולה של אותו שלב
  * ========================================================= */
-console.log("\nמה לא חוזר על עצמו");
+section("מה לא חוזר על עצמו");
 
 test("**אותו שלב פעמיים לא נשלח, ונאמר למה**", () => {
   const first = shouldSend("Lead", null);
@@ -202,10 +224,82 @@ test("מעבר בין שלבים נשלח, כולל חזרה אחורה", () => 
 /* ============================================================
  *  4. הגיבוב
  * ========================================================= */
-console.log("\nגיבוב פרטי הלקוח");
+section("גיבוב פרטי הלקוח");
 
-test("**שום פרט מזהה לא יוצא בטקסט גלוי**", () => {
-  const event = buildCapiEvent({
+test("**הגיבוב זהה בדיוק לזה של node, כולל עברית ואמוג'י**", async () => {
+  /**
+   * ============================================================
+   *  למה הבדיקה הזו קיימת
+   * ============================================================
+   *
+   *  הייבוא של `crypto` הוסר כי הוא הפיל את הבנייה ברנדר,
+   *  והגיבוב עבר ל-`crypto.subtle` - תקן ווב גלובלי שאין
+   *  מה לפתור בו.
+   *
+   *  **החלפת מימוש של גיבוב היא בדיוק המקום שבו נוצר
+   *  הבדל של בית אחד שאף אחד לא רואה**, ואז מטא פשוט לא
+   *  מוצאת את האדם ואי אפשר להבין למה. לכן שני המימושים
+   *  מושווים כאן ישירות, כולל על טקסט שאינו אנגלית.
+   */
+  const cases = [
+    "",
+    "a",
+    "test@example.com",
+    "972521234567",
+    "אבנר כהן",
+    "רְאוּבֵן שְׁלֹמֹה חַגָּג",
+    "yes/סטינג",
+    "🙂 emoji",
+    "x".repeat(1000),
+  ];
+
+  for (const value of cases) {
+    const mine = await sha256(value);
+    const node = createHash("sha256").update(value, "utf8").digest("hex");
+
+    assert.equal(mine, node, `גיבוב שונה עבור "${value.slice(0, 20)}"`);
+    assert.equal(mine.length, 64, "אורך הגיבוב אינו 64 תווים");
+  }
+
+  /** וגם על קלט אקראי, לא רק על מה שחשבתי עליו */
+  for (let i = 0; i < 200; i++) {
+    const value = Math.random().toString(36) + "·" + Math.random();
+    assert.equal(
+      await sha256(value),
+      createHash("sha256").update(value, "utf8").digest("hex")
+    );
+  }
+});
+
+test("**אין בקובץ שום ייבוא שוובפאק צריך לפתור**", () => {
+  /**
+   * זו הנפילה שכבר קרתה: `node:crypto` עבר את כל הבדיקות
+   * המקומיות ונפל רק ברנדר, אחרי ההעלאה.
+   */
+  /**
+   * ההערות מוסרות לפני הבדיקה: ההסבר למעלה בקובץ מצטט
+   * את השורה שנפלה, וציטוט בהערה אינו ייבוא.
+   */
+  const source = read("../lib/capi.ts")
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/\/\/.*$/gm, "");
+
+  assert.ok(
+    !/from\s+["']node:/.test(source),
+    "חזרה הקידומת node: - הבנייה ברנדר תיפול"
+  );
+  assert.ok(
+    !/from\s+["']crypto["']/.test(source),
+    "חזר ייבוא של crypto לחבילה שוובפאק אורז"
+  );
+  assert.ok(
+    source.includes("crypto.subtle.digest"),
+    "הגיבוב לא עובר דרך התקן הגלובלי"
+  );
+});
+
+test("**שום פרט מזהה לא יוצא בטקסט גלוי**", async () => {
+  const event = await buildCapiEvent({
     eventName: "Converted",
     at: new Date(),
     person: {
@@ -225,40 +319,40 @@ test("**שום פרט מזהה לא יוצא בטקסט גלוי**", () => {
   assert.ok(!text.includes("052-123-4567"), "הטלפון יצא גלוי");
 });
 
-test("המייל מנורמל לפני הגיבוב", () => {
+test("המייל מנורמל לפני הגיבוב", async () => {
   /**
    * בלי הנרמול "A@B.com " ו-"a@b.com" מייצרים שני גיבובים
    * שונים, ומטא פשוט לא מוצאת את האדם.
    */
   const want = createHash("sha256").update("test@example.com", "utf8").digest("hex");
 
-  assert.equal(hashEmail("Test@Example.COM "), want);
-  assert.equal(hashEmail("test@example.com"), want);
-  assert.equal(hashEmail("לא מייל"), null);
-  assert.equal(hashEmail(null), null);
+  assert.equal(await hashEmail("Test@Example.COM "), want);
+  assert.equal(await hashEmail("test@example.com"), want);
+  assert.equal(await hashEmail("לא מייל"), null);
+  assert.equal(await hashEmail(null), null);
 });
 
-test("הטלפון מגובב בצורה הבינלאומית שמטא מצפה לה", () => {
+test("הטלפון מגובב בצורה הבינלאומית שמטא מצפה לה", async () => {
   const want = createHash("sha256").update("972521234567", "utf8").digest("hex");
 
-  assert.equal(hashPhone("0521234567"), want);
-  assert.equal(hashPhone("052-123-4567"), want);
-  assert.equal(hashPhone("+972521234567"), want);
-  assert.equal(hashPhone("123"), null);
+  assert.equal(await hashPhone("0521234567"), want);
+  assert.equal(await hashPhone("052-123-4567"), want);
+  assert.equal(await hashPhone("+972521234567"), want);
+  assert.equal(await hashPhone("123"), null);
 });
 
 /* ============================================================
  *  5. המטען
  * ========================================================= */
-console.log("\nהמטען שמטא דורשת");
+section("המטען שמטא דורשת");
 
-test("**בלי event_source ו-lead_event_source האירוע לא נספר**", () => {
+test("**בלי event_source ו-lead_event_source האירוע לא נספר**", async () => {
   /**
    * מטא כותבת את זה במפורש: אירוע בלי שני השדות האלה
    * מתקבל בהצלחה ופשוט לא נרשם כאירוע של המרות לידים.
    * כלומר כישלון שנראה בדיוק כמו הצלחה.
    */
-  const event = buildCapiEvent({
+  const event = await buildCapiEvent({
     eventName: "Converted",
     at: new Date(),
     person: { fbLeadId: "1139510082091369", phone: "0521234567" },
@@ -296,7 +390,7 @@ test("אירוע ישן מ-7 ימים מזוהה לפני השליחה", () => {
 /* ============================================================
  *  6. קריאת התשובה
  * ========================================================= */
-console.log("\nמה נחשב הצלחה");
+section("מה נחשב הצלחה");
 
 test("**200 עם אפס אירועים שנקלטו הוא כישלון**", () => {
   /**
@@ -331,7 +425,7 @@ test("תשובה שאינה JSON לא מפילה כלום", () => {
 /* ============================================================
  *  7. ניסיון חוזר
  * ========================================================= */
-console.log("\nמתי יש טעם לנסות שוב");
+section("מתי יש טעם לנסות שוב");
 
 test("**תקלת רשת מנסה שוב, טוקן פסול לא**", () => {
   /**
@@ -350,7 +444,7 @@ test("**תקלת רשת מנסה שוב, טוקן פסול לא**", () => {
 /* ============================================================
  *  8. ההגדרה
  * ========================================================= */
-console.log("\nההגדרה מרנדר");
+section("ההגדרה מרנדר");
 
 test("**רווח נסתר בטוקן לא מפיל את החיבור**", () => {
   /**
@@ -384,7 +478,7 @@ test("הכתובת היא זו שמטא נתנה במסך ההטמעה", () => {
 /* ============================================================
  *  9. החיבור לשרשרת
  * ========================================================= */
-console.log("\nהחיבור לשאר המערכת");
+section("החיבור לשאר המערכת");
 
 const rules = read("../lib/rules.ts");
 const runner = read("../lib/runner.ts");
@@ -456,12 +550,12 @@ test("**השלב האחרון נמדד לפי מה שמטא קיבלה, לא ל�
   );
 });
 
-test("**גוף הבקשה זהה למה שמטא מתעדת, שדה בשדה**", () => {
+test("**גוף הבקשה זהה למה שמטא מתעדת, שדה בשדה**", async () => {
   /**
    * זו הבדיקה שתופסת שדה חסר. בייצור אי אפשר לתפוס אותו:
    * מטא עונה 200 ופשוט לא רושמת את האירוע.
    */
-  const event = buildCapiEvent({
+  const event = await buildCapiEvent({
     eventName: "Converted",
     at: new Date("2026-12-15T10:00:00Z"),
     person: {
@@ -496,8 +590,8 @@ test("**גוף הבקשה זהה למה שמטא מתעדת, שדה בשדה**",
   assert.deepEqual(JSON.parse(JSON.stringify(body)), body);
 });
 
-test("קוד בדיקה נוסף רק כשביקשו אותו", () => {
-  const event = buildCapiEvent({
+test("קוד בדיקה נוסף רק כשביקשו אותו", async () => {
+  const event = await buildCapiEvent({
     eventName: "Lead",
     at: new Date(),
     person: { fbLeadId: "1139510082091369", phone: "0521234567" },
@@ -518,7 +612,7 @@ test("קוד בדיקה נוסף רק כשביקשו אותו", () => {
 /* ============================================================
  *  10. הסכימה עוברת ברנדר
  * ========================================================= */
-console.log("\nהסכימה");
+section("הסכימה");
 
 const schema = read("../prisma/schema.prisma");
 
@@ -565,5 +659,11 @@ test("**'נשלח' לא נקבע לפי קוד HTTP בשום מקום בתכונ
   );
 });
 
-console.log(`\n${passed} בדיקות עברו, ${failed} נכשלו\n`);
-if (failed > 0) process.exit(1);
+async function run() {
+  for (const step of steps) await step();
+
+  console.log(`\n${passed} בדיקות עברו, ${failed} נכשלו\n`);
+  if (failed > 0) process.exit(1);
+}
+
+run();
