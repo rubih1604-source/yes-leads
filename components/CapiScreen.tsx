@@ -160,8 +160,28 @@ export default function CapiScreen() {
   const total = data.funnel.reduce((sum, f) => sum + f.count, 0);
 
   return (
-    <div style={{ padding: "16px 14px 40px", maxWidth: 860, margin: "0 auto" }}>
-      <h1 style={{ fontSize: 21, margin: "0 0 3px" }}>פייסבוק · החזרת תוצאות</h1>
+    /**
+     * ============================================================
+     *  המעטפת היא `app`, כמו בכל מסך אחר
+     * ============================================================
+     *
+     *  **כאן הייתה מעטפת משלי עם רוחב ומרכוז משלה**, והיא
+     *  נכנסה מתחת לסרגל הצד. הסרגל הוא רצועה קבועה בצד
+     *  ההתחלתי במסך רחב, ו-`globals.css` מזיז בשבילו את
+     *  `.app` - מי שלא משתמש במחלקה הזו פשוט לא מוזז.
+     *
+     *  זו הסיבה שאין כאן רוחב כתוב ביד: שינוי ברוחב הסרגל
+     *  צריך להזיז את כל המסכים יחד, ולא את כולם חוץ מזה.
+     */
+    <div className="app">
+      <div className="topbar">
+        <h1>
+          פייסבוק
+          <span className="count">החזרת תוצאות</span>
+        </h1>
+      </div>
+
+      <div style={{ padding: "14px 16px 24px" }}>
       <div style={{ color: "#64748b", fontSize: 13, marginBottom: 14 }}>
         מה שהמערכת מחזירה למטא על כל ליד, כדי שהיא תביא עוד כאלה שנסגרים
       </div>
@@ -224,7 +244,12 @@ export default function CapiScreen() {
       <div
         style={{
           display: "grid",
-          gridTemplateColumns: "repeat(4, 1fr)",
+          /**
+           * ארבע קוביות במסך רחב, שתיים בטלפון - בלי
+           * שאילתת מדיה. ארבע קוביות ברוחב טלפון הופכות
+           * את המספרים לבלתי קריאים.
+           */
+          gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))",
           gap: 8,
           marginBottom: 11,
         }}
@@ -255,12 +280,12 @@ export default function CapiScreen() {
             בסבב הקרוב של המנוע.
           </div>
         ) : (
-          <div style={{ display: "flex", gap: 7 }}>
+          <div style={{ display: "flex", gap: 7, flexWrap: "wrap" }}>
             {data.funnel.map((step) => (
               <div
                 key={step.event}
                 style={{
-                  flex: 1,
+                  flex: "1 1 120px",
                   borderRadius: 11,
                   padding: "9px 10px",
                   color: "#fff",
@@ -304,7 +329,9 @@ export default function CapiScreen() {
             אין עדיין אירועים.
           </div>
         ) : (
-          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+          /** בטלפון הטבלה נגללת לצדדים ולא שוברת את המסך */
+          <div style={{ overflowX: "auto" }}>
+          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13, minWidth: 420 }}>
             <thead>
               <tr>
                 {["מתי", "ליד", "שלב", "תוצאה"].map((head, i) => (
@@ -371,6 +398,7 @@ export default function CapiScreen() {
               ))}
             </tbody>
           </table>
+          </div>
         )}
       </div>
 
@@ -413,6 +441,7 @@ export default function CapiScreen() {
           {note}
         </div>
       ) : null}
+      </div>
     </div>
   );
 }
