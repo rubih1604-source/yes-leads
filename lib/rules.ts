@@ -526,6 +526,19 @@ export async function applyStatusChange(params: {
   const { fireStatusHook } = await import("./status-hook");
   await fireStatusHook(lead.id, params.toStatus).catch(() => null);
 
+  /**
+   * החזרת התוצאה לפייסבוק.
+   *
+   * רושם בלבד - השליחה עצמה יוצאת מהמנוע. כך תקלת רשת
+   * מול מטא לא נוגעת בשינוי הסטטוס עצמו, ולא מוחקת את
+   * האירוע: הוא נשאר בתור וייצא בניסיון הבא.
+   *
+   * רץ גם על ליד שהועבר לקונה: מבחינת פייסבוק הליד הזה
+   * הגיע לשלב שאליו הגיע, בלי קשר למי מטפל בו מכאן.
+   */
+  const { queueCapiEvent } = await import("./capi-queue");
+  await queueCapiEvent(lead.id).catch(() => null);
+
   if (transfer?.transferred) {
     /**
      * ליד של הקונה לא נכנס לאוטומציות שלך ולא לרשימת

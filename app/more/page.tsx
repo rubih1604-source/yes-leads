@@ -58,6 +58,12 @@ export default async function MorePage() {
           desc: "לידים מהאתר שלך — ניתוב לספק לפי קטגוריה וחברה",
         },
         {
+          href: "/capi",
+          glyph: "⟲",
+          label: "החזרת תוצאות לפייסבוק",
+          desc: "מה שמטא מקבלת על כל ליד — סגירה, לקוח קיים, לא רלוונטי",
+        },
+        {
           href: "/transfers",
           glyph: "⇄",
           label: "העברות לקונים",

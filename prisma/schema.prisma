@@ -88,6 +88,7 @@ model Lead {
   tasks          Task[]
   entries        LeadEntry[]
   deliveries     LeadDelivery[]
+  capiEvents     CapiEvent[]
 
   /// ============================================================
   ///  אינדקס רגיל כאן, והייחודיות נאכפת בנפרד
@@ -1311,4 +1312,58 @@ model LeadView {
   createdAt DateTime @default(now())
 
   @@index([position])
+}
+
+/// ============================================================
+///  אירוע שנשלח בחזרה לפייסבוק
+/// ============================================================
+///
+///  כל שלב שעבר ליד נרשם כאן לפני שהוא יוצא, ונשאר כאן
+///  אחרי שהוא יצא. **זו הסיבה שאפשר לענות על "מה נשלח
+///  ומתי" בלי לנחש** - ובלי לשאול את מטא, שלא מראה את זה
+///  לכל אירוע בנפרד.
+///
+///  השורה נוצרת גם כשהשליחה נכשלת, וגם כשהוחלט לא לשלוח
+///  (ליד בלי מזהה פייסבוק). שתיקה היא מה שגרם כאן בעבר
+///  לשעות של חיפוש אחרי משהו שפשוט לא קרה.
+model CapiEvent {
+  id        String   @id @default(cuid())
+  leadId    String
+  lead      Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+
+  /// מזהה הליד של מטא. ריק = אין, ולכן אי אפשר לשלוח.
+  fbLeadId  String?
+
+  /// השם שנשלח למטא: Lead, QualifiedLead, Converted, Disqualified
+  eventName String
+
+  /// הקובייה שממנה נגזר השלב, לתצוגה ולבדיקה
+  bucket    String?
+
+  /// הסטטוס שהליד היה בו ברגע השליחה. לא נגזר ממנו כלום -
+  /// הוא כאן כדי שאפשר יהיה להסביר אירוע בדיעבד.
+  status    String?
+
+  /// pending | sent | failed | skipped
+  state     String   @default("pending")
+  attempts  Int      @default(0)
+
+  /// למה נשלח, או למה לא. תמיד מלא.
+  reason    String?
+
+  httpStatus Int?
+  error      String?
+  payload    Json?
+  response   String?
+
+  /// אירוע בדיקה - הולך ל"אירועי בדיקה" ולא לנתונים
+  test      Boolean  @default(false)
+
+  createdAt DateTime @default(now())
+  sentAt    DateTime?
+  nextTryAt DateTime?
+
+  @@index([state, nextTryAt])
+  @@index([leadId, createdAt])
+  @@index([createdAt])
 }

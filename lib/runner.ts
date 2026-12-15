@@ -52,6 +52,7 @@ import { getSettings } from "./settings";
 import { leadsForSlot, markSent, type Slot } from "./callback-list";
 import { israelParts, shiftToWorkingHours } from "./working-hours";
 import { runDeliveries } from "./delivery";
+import { backfillFirstStage, runCapiEvents } from "./capi-queue";
 import { syncAdSpendDaily } from "./ad-spend";
 import {
   buildLookup,
@@ -866,6 +867,8 @@ async function runDueJobsInner(limit = 50): Promise<RunSummary> {
     ["רשימת חזרה", () => sendCallbackList()],
     ["סנכרון לידי מכירה", () => syncSaleLeads()],
     ["שליחת לידים לקונים", () => runDeliveries()],
+    ["החזרת תוצאות לפייסבוק", () => runCapiEvents()],
+    ["השלמת שלב ראשון לפייסבוק", () => backfillFirstStage()],
     ["בדיקת קמפיינים", () => checkCampaigns()],
     ["הוצאת פרסום מפייסבוק", () => syncAdSpendDaily()],
     ["לידים חוזרים", () => bumpReturningLeads()],
