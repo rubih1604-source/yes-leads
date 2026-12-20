@@ -99,6 +99,8 @@ export default function FollowupsScreen({
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
   const [adding, setAdding] = useState<string | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [edit, setEdit] = useState({ amount: "1", unit: "h", template: "" });
   const [draft, setDraft] = useState({ amount: "1", unit: "h", template: "" });
 
   const labelOf = useMemo(() => {
@@ -221,7 +223,107 @@ export default function FollowupsScreen({
                 </span>
               </div>
 
-              {list.map((step, i) => (
+              {list.map((step, i) =>
+                editing === step.id ? (
+                  /**
+                   * ============================================================
+                   *  עריכה במקום, בלי לפתוח מסך אחר
+                   * ============================================================
+                   *
+                   *  אותם שדות בדיוק של ההוספה. שדה שלא תיגע בו
+                   *  נשאר כפי שהוא - אין כאן "שמירה" שדורסת גם
+                   *  את מה שלא שינית.
+                   */
+                  <div key={step.id} style={{ ...ROW, flexWrap: "wrap" }}>
+                    <span style={NUM}>{i + 1}</span>
+                    <span style={{ fontSize: 13 }}>אחרי</span>
+
+                    <input
+                      autoFocus
+                      value={edit.amount}
+                      inputMode="numeric"
+                      onChange={(e) =>
+                        setEdit((d) => ({
+                          ...d,
+                          amount: e.target.value.replace(/[^\d]/g, ""),
+                        }))
+                      }
+                      style={{ ...INPUT, width: 56, textAlign: "center" }}
+                    />
+
+                    <select
+                      value={edit.unit}
+                      onChange={(e) =>
+                        setEdit((d) => ({ ...d, unit: e.target.value }))
+                      }
+                      style={INPUT}
+                    >
+                      {UNITS.map((u) => (
+                        <option key={u.key} value={u.key}>
+                          {u.label}
+                        </option>
+                      ))}
+                    </select>
+
+                    {step.pool ? (
+                      /**
+                       * **שלב עם סבב תבניות לא מקבל כאן בחירת
+                       * תבנית.** בחירה אחת הייתה מוחקת בשקט את
+                       * כל הסבב, ואת ההשוואה בין הניסוחים שהוא
+                       * קיים בשבילה. הזמן כן ניתן לשינוי.
+                       */
+                      <span
+                        style={{
+                          flex: 1,
+                          fontSize: 12,
+                          color: "#64748b",
+                          minWidth: 170,
+                        }}
+                      >
+                        {step.pool.split(",").length} תבניות בסבב — הסבב נערך
+                        במסך החוקים
+                      </span>
+                    ) : (
+                      <select
+                        value={edit.template}
+                        onChange={(e) =>
+                          setEdit((d) => ({ ...d, template: e.target.value }))
+                        }
+                        style={{ ...INPUT, flex: 1, minWidth: 170 }}
+                      >
+                        {templates.map((t) => (
+                          <option key={t.name} value={t.name}>
+                            {t.label}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+
+                    <button
+                      onClick={async () => {
+                        const unit =
+                          UNITS.find((u) => u.key === edit.unit)?.minutes ?? 1;
+
+                        const ok = await call({
+                          action: "update",
+                          id: step.id,
+                          delayMinutes: Number(edit.amount || 0) * unit,
+                          ...(step.pool ? {} : { templateName: edit.template }),
+                        });
+
+                        if (ok) setEditing(null);
+                      }}
+                      disabled={busy}
+                      style={{ ...PILL, background: "#1b4d8f", color: "#fff" }}
+                    >
+                      שמור
+                    </button>
+
+                    <button onClick={() => setEditing(null)} style={DEL}>
+                      ביטול
+                    </button>
+                  </div>
+                ) : (
                 <div key={step.id} style={ROW}>
                   <span style={NUM}>{i + 1}</span>
 
@@ -267,6 +369,23 @@ export default function FollowupsScreen({
                   </button>
 
                   <button
+                    onClick={() => {
+                      const split = splitDelay(step.delayMinutes);
+                      setEditing(step.id);
+                      setEdit({
+                        amount: String(split.amount),
+                        unit: split.unit,
+                        template: step.templateName,
+                      });
+                      setNote("");
+                    }}
+                    disabled={busy}
+                    style={{ ...DEL, color: "#1b4d8f" }}
+                  >
+                    ערוך
+                  </button>
+
+                  <button
                     onClick={() => call({ action: "delete", id: step.id })}
                     disabled={busy}
                     style={DEL}
@@ -274,7 +393,8 @@ export default function FollowupsScreen({
                     מחק
                   </button>
                 </div>
-              ))}
+                )
+              )}
 
               {adding === status.name ? (
                 <div style={{ ...ROW, flexWrap: "wrap" }}>
