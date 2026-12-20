@@ -53,7 +53,6 @@ export default function StatusesEditor({
   const [color, setColor] = useState(PALETTE[0]);
   const [won, setWon] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [rates, setRates] = useState<Record<string, string>>({});
   /** הקטגוריה הנערכת לכל סטטוס, עד השמירה */
   const [cats, setCats] = useState<Record<string, string>>({});
   const [transferPrices, setTransferPrices] = useState<Record<string, string>>(
@@ -117,16 +116,6 @@ export default function StatusesEditor({
     router.refresh();
   }
 
-  async function saveCommission(id: string, value: string) {
-    setBusy(true);
-    await fetch(`/api/statuses/${id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ commission: Number(value) || 0 }),
-    });
-    setBusy(false);
-    router.refresh();
-  }
 
   /**
    * סטטוס שמעביר ליד לקונה.
@@ -267,43 +256,16 @@ export default function StatusesEditor({
                   סגירה
                 </span>
               )}
-              {s.won && s.id && (
-                <span
-                  style={{
-                    marginInlineStart: "auto",
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 6,
-                  }}
-                >
-                  <input
-                    className="field"
-                    type="number"
-                    min={0}
-                    placeholder="עמלה"
-                    value={rates[s.id] ?? String(s.commission ?? 0)}
-                    onChange={(e) =>
-                      setRates((p) => ({ ...p, [s.id!]: e.target.value }))
-                    }
-                    style={{
-                      marginBottom: 0,
-                      width: 90,
-                      minHeight: 36,
-                      fontSize: 14,
-                    }}
-                  />
-                  <button
-                    className="btn"
-                    style={{ height: 36, flex: "0 0 auto", fontSize: 13 }}
-                    onClick={() =>
-                      saveCommission(s.id!, rates[s.id!] ?? String(s.commission ?? 0))
-                    }
-                    disabled={busy}
-                  >
-                    ₪
-                  </button>
-                </span>
-              )}
+              {/**
+                * ============================================================
+                *  שדה העמלה הוסר מכאן
+                * ============================================================
+                *
+                *  הוא חי עכשיו בכרטיס "עמלות" למעלה, יחד עם
+                *  סוגי הסגירה שלו. **אותו ערך בשני מסכים הוא
+                *  שני מסכים שיציגו יום אחד שני מספרים שונים**,
+                *  ואין דרך לדעת איזה מהם נכון.
+                */}
               {s.transferBuyerId && (
                 <span
                   style={{

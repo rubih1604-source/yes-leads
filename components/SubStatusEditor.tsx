@@ -21,7 +21,6 @@ export default function SubStatusEditor({
   const [statusName, setStatusName] = useState("");
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
-  const [rates, setRates] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
   const router = useRouter();
 
@@ -63,16 +62,6 @@ export default function SubStatusEditor({
     router.refresh();
   }
 
-  async function saveCommission(id: string, value: string) {
-    setBusy(true);
-    await fetch(`/api/substatuses/${id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ commission: Number(value) || 0 }),
-    });
-    setBusy(false);
-    router.refresh();
-  }
 
   async function remove(id: string) {
     setBusy(true);
@@ -123,33 +112,13 @@ export default function SubStatusEditor({
                   }}
                 >
                   <span style={{ fontSize: 14 }}>{row.name}</span>
-                  <input
-                    className="field"
-                    type="number"
-                    min={0}
-                    placeholder="עמלה"
-                    value={rates[row.id] ?? String(row.commission ?? 0)}
-                    onChange={(e) =>
-                      setRates((p) => ({ ...p, [row.id]: e.target.value }))
-                    }
-                    style={{
-                      marginBottom: 0,
-                      marginInlineStart: "auto",
-                      width: 80,
-                      minHeight: 34,
-                      fontSize: 13,
-                    }}
-                  />
-                  <button
-                    className="btn"
-                    style={{ height: 34, flex: "0 0 auto", fontSize: 13 }}
-                    onClick={() =>
-                      saveCommission(row.id, rates[row.id] ?? String(row.commission ?? 0))
-                    }
-                    disabled={busy}
-                  >
-                    ₪
-                  </button>
+                  {/**
+                    * שדה העמלה הוסר מכאן והוא חי בכרטיס
+                    * "עמלות", שם רואים אותו יחד עם הסטטוס
+                    * שאליו הוא שייך. כאן הוא היה מנותק
+                    * מההקשר, ולכן היה קשה למצוא אותו.
+                    */}
+                  <span style={{ marginInlineStart: "auto" }} />
                   <button
                     className="btn"
                     style={{

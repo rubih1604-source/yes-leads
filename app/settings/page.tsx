@@ -5,6 +5,7 @@ import SubStatusEditor, { type SubStatusRow } from "@/components/SubStatusEditor
 import { getSubStatuses } from "@/lib/substatus";
 import MaintenanceCard from "@/components/MaintenanceCard";
 import RowFieldsEditor from "@/components/RowFieldsEditor";
+import CommissionsEditor from "@/components/CommissionsEditor";
 import CallbackSettings from "@/components/CallbackSettings";
 import BotSettings from "@/components/BotSettings";
 import { db } from "@/lib/db";
@@ -107,6 +108,16 @@ export default async function SettingsPage() {
 
       <div className="section-title">תצוגה</div>
       <RowFieldsEditor current={settings.leadRowFields} />
+
+      {/**
+        * העמלות יושבות לפני עורכי הסטטוסים בכוונה: זה מה
+        * שמעדכנים כל כמה חודשים, בעוד שעריכת הסטטוסים
+        * עצמם נדירה.
+        */}
+      <CommissionsEditor
+        statuses={statuses}
+        subStatuses={subStatuses as SubStatusRow[]}
+      />
 
       <MaintenanceCard count={whatsappLeads} duplicates={duplicates} />
       <StatusesEditor
