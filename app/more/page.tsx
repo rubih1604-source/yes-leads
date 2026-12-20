@@ -100,6 +100,12 @@ export default async function MorePage() {
           desc: "הגדר מבצע, סמן למי הוא מתאים, ושלח דיוור",
         },
         {
+          href: "/followups",
+          glyph: "✉",
+          label: "הודעות אוטומטיות",
+          desc: "מה נשלח ללקוח אחרי שינוי סטטוס, ומתי",
+        },
+        {
           href: "/rules",
           glyph: "⚙",
           label: "חוקים",
