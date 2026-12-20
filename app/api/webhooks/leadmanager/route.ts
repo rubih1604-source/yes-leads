@@ -1034,6 +1034,34 @@ async function handle(request: Request) {
      *  טלפון, וזה ניחוש: באותה שנייה יכולה להיכנס עוד
      *  הגעה של אותו אדם.
      */
+    /**
+     * ============================================================
+     *  טופס שאף אחד לא שייך - התראה אחת, ולא בשקט
+     * ============================================================
+     *
+     *  `channel.matchedOn` ריק פירושו שאף מנגנון לא תפס
+     *  את הליד, והוא נשאר אצלך כברירת מחדל. ברירת המחדל
+     *  נכונה - אבל עד היום היא קרתה **בלי שום סימן**,
+     *  ולכן טופס חדש ששכחת לשייך המשיך להזרים לידים
+     *  למקום הלא נכון עד שהבחנת בזה בעין.
+     *
+     *  רץ **בסוף**, אחרי שהליד כבר נולד: ההתראה היא תוספת,
+     *  ואסור שהיא תעמוד בדרך של הקליטה עצמה. גם לכן היא
+     *  עטופה - כישלון שלה לא ייגע בכלום.
+     */
+    if (resultLeadId && !channel.matchedOn) {
+      const { warnUnmappedForm } = await import("@/lib/unmapped-form");
+
+      await warnUnmappedForm({
+        leadId: resultLeadId,
+        matchedOn: channel.matchedOn,
+        formId: ids.formId,
+        campaign: ids.campaign,
+        leadName:
+          [mapped.firstName, mapped.lastName].filter(Boolean).join(" ") || null,
+      }).catch(() => null);
+    }
+
     return NextResponse.json({
       ok: true,
       leadId: resultLeadId,

@@ -10,6 +10,7 @@
  *  גם אם הליד עצמו נשאר ברשימת העבודה שלך.
  */
 
+import { formAnswersLine } from "./form-answers";
 import { db } from "./db";
 import { normalizeName } from "./sales-campaigns";
 import { isExistingCustomer } from "./existing-customer";
@@ -324,7 +325,9 @@ export async function getLeadSales(
           extraStr(entry.lead.extra, "fb_form_name") ??
           extraStr(entry.lead.extra, "fb_form"),
         fbPage: extraStr(entry.lead.extra, "fb_page"),
-        supplier: extraStr(entry.lead.extra, "supplier_question"),
+        supplier:
+          formAnswersLine(entry.lead.extra) ??
+          extraStr(entry.lead.extra, "supplier_question"),
         /**
          * שם הקמפיין אם יש, אחרת שם הערוץ. שורה בלי שום
          * תווית לא אומרת לך לאיזה לקוח הליד שייך.

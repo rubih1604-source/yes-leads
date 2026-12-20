@@ -5,6 +5,11 @@ import { combine, totalsOf, type SpendRow, type LeadRow } from "@/lib/campaign-p
 import { resolveRange } from "@/lib/periods";
 import { getSubStatuses } from "@/lib/substatus";
 import { getStatuses } from "@/lib/status-store";
+import {
+  buildLeadRows,
+  type MoneyEntry,
+  type SubDef,
+} from "@/lib/campaign-money";
 
 export const dynamic = "force-dynamic";
 
@@ -45,59 +50,25 @@ export default async function AdPerformancePage() {
   ]);
 
   /**
-   * סגירה ועמלה נלקחות **מאותן הגדרות** שמסך ההכנסות
-   * משתמש בהן: סטטוס שסומן "נסגר בהצלחה" והעמלה שעליו.
+   * ============================================================
+   *  החישוב יושב ב-lib, ולא כאן
+   * ============================================================
    *
-   * חשוב שזה יהיה אותו מקור: שני מסכים שמחשבים עמלה
-   * בדרכים שונות יראו לך שני רווחים שונים על אותו חודש.
+   *  **הוא היה כתוב כאן, מילה במילה.** ברגע שאותם מספרים
+   *  נדרשו גם ברשימת הקמפיינים, העתקה שנייה הייתה אומרת
+   *  ששני מסכים מראים שני רווחים שונים על אותו חודש -
+   *  לא מיד, אלא בעוד חודשיים, כששדה אחד ישתנה במקום
+   *  אחד בלבד.
+   *
+   *  סגירה ועמלה נלקחות מאותן הגדרות שמסך ההכנסות משתמש
+   *  בהן, ועמלת תת-הסטטוס גוברת על עמלת הסטטוס - הכל
+   *  בתוך `buildLeadRows`.
    */
-  const closingStatuses = new Set(
-    statuses.filter((s) => s.won).map((s) => s.name)
+  const leads: LeadRow[] = buildLeadRows(
+    entries as MoneyEntry[],
+    statuses,
+    subStatuses as unknown as SubDef[]
   );
-
-  const commissionByStatus = new Map(
-    statuses.map((s) => [s.name, Number(s.commission ?? 0)])
-  );
-
-  const commissionBySub = new Map(
-    subStatuses.map((s) => [
-      s.name,
-      Number((s as unknown as { commission?: number }).commission ?? 0),
-    ])
-  );
-
-  const leads: LeadRow[] = entries.map((entry) => {
-    if (entry.isSale) {
-      /**
-       * ליד שנמכר מחזיר כסף בעצם ההגעה, בלי קשר לסגירה -
-       * ולכן הוא נחשב "סגור" לצורך החישוב, אלא אם סומן
-       * כלא לחיוב.
-       */
-      const paid = entry.billable ? Number(entry.price ?? 0) : 0;
-      return { campaign: entry.campaign, closed: paid > 0, revenue: paid };
-    }
-
-    const closed = closingStatuses.has(entry.lead.status);
-
-    /**
-     * עמלת תת-הסטטוס גוברת, ואם אין לה ערך נופלים לעמלת
-     * הסטטוס - בדיוק כמו בחישוב ההכנסות.
-     */
-    const subValue = entry.lead.subStatus
-      ? commissionBySub.get(entry.lead.subStatus) ?? 0
-      : 0;
-
-    const commission =
-      subValue > 0
-        ? subValue
-        : commissionByStatus.get(entry.lead.status) ?? 0;
-
-    return {
-      campaign: entry.campaign,
-      closed,
-      revenue: closed ? commission : 0,
-    };
-  });
 
   const spend: SpendRow[] = spendRows.map((row) => ({
     campaignId: row.campaignId,

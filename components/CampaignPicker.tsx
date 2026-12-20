@@ -40,7 +40,39 @@ export type CampaignRow = {
   archived?: boolean;
   /** תווית נוספת לצד השם, למשל מחיר לליד */
   note?: string | null;
+
+  /**
+   * ============================================================
+   *  הכסף של הקמפיין בתקופה שמוצגת
+   * ============================================================
+   *
+   *  ריק = עוד לא נטען, או שאין חיבור לפייסבוק. **לא אפס.**
+   *
+   *  `spend` ריק פירושו שאין נתוני הוצאה על הקמפיין הזה -
+   *  ליד מנגר, הוספה ידנית, כל מה שלא הגיע מפרסום. אפס
+   *  היה נראה כמו פרסום בחינם ורווח מושלם, וזה המספר הכי
+   *  מטעה שאפשר להציג.
+   */
+  money?: {
+    spend: number | null;
+    revenue: number;
+    profit: number | null;
+    leads: number;
+    closed: number;
+  } | null;
 };
+
+/** ₪1,240 */
+function shekel(value: number): string {
+  return `₪${Math.round(value).toLocaleString("he-IL")}`;
+}
+
+/** +₪910 או −₪350, עם הסימן הנכון בעברית */
+function signedShekel(value: number): string {
+  const rounded = Math.round(value);
+  if (rounded === 0) return "₪0";
+  return rounded > 0 ? `+${shekel(rounded)}` : `−${shekel(Math.abs(rounded))}`;
+}
 
 const MONTHS = [
   "ינואר",
@@ -91,6 +123,87 @@ function ago(iso?: string | null): string {
   return shortDate(iso);
 }
 
+/**
+ * ============================================================
+ *  שלוש המספרים שליד שם הקמפיין
+ * ============================================================
+ *
+ *  **קמפיין בלי נתוני הוצאה מציג טקסט ולא אפס.** ליד מנגר
+ *  והוספה ידנית לא עלו כלום בפרסום, אבל "₪0 הוצאה · רווח
+ *  ₪2,400" הוא מספר שמשקר - הוא מציג קמפיין בלי עלות
+ *  ידועה כאילו הוא הרווחי ביותר שיש לך.
+ */
+function Money({
+  money,
+}: {
+  money: NonNullable<CampaignRow["money"]>;
+}) {
+  if (money.spend === null) {
+    return (
+      <span
+        style={{
+          fontSize: 11.5,
+          color: "#98a2b3",
+          flexShrink: 0,
+          textAlign: "center",
+          lineHeight: 1.35,
+        }}
+      >
+        אין נתוני
+        <br />
+        הוצאה
+      </span>
+    );
+  }
+
+  const profit = money.profit ?? 0;
+
+  const cells: Array<{
+    value: string;
+    label: string;
+    color?: string;
+    /** נעלם בטלפון, כדי ששם הקמפיין לא יימחץ */
+    wide?: boolean;
+  }> = [
+    { value: shekel(money.spend), label: "הוצאה", wide: true },
+    {
+      value: shekel(money.revenue),
+      label: money.closed === 1 ? "סגירה אחת" : `${money.closed} סגירות`,
+      wide: true,
+    },
+    {
+      value: signedShekel(profit),
+      label: "רווח",
+      color: profit > 0 ? "#15803d" : profit < 0 ? "#b42318" : "#64748b",
+    },
+  ];
+
+  return (
+    <div className="camp-money" style={{ display: "flex", gap: 12, flexShrink: 0 }}>
+      {cells.map((cell) => (
+        <div
+          key={cell.label}
+          className={cell.wide ? "camp-money-wide" : undefined}
+          style={{ textAlign: "center", minWidth: 58 }}
+        >
+          <b
+            style={{
+              display: "block",
+              fontSize: 13,
+              lineHeight: 1.3,
+              fontFamily: "ui-monospace, Menlo, monospace",
+              color: cell.color ?? "#0f172a",
+            }}
+          >
+            {cell.value}
+          </b>
+          <span style={{ fontSize: 10, color: "#94a3b8" }}>{cell.label}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export default function CampaignPicker({
   campaigns,
   selected,
@@ -99,6 +212,8 @@ export default function CampaignPicker({
   onClose,
   title = "סינון לפי קמפיין",
   totalLabel,
+  moneyTotals,
+  moneyLabel,
 }: {
   campaigns: CampaignRow[];
   selected: string | null;
@@ -108,6 +223,23 @@ export default function CampaignPicker({
   onClose: () => void;
   title?: string;
   totalLabel?: string;
+  /**
+   * סיכום הכסף לכל הקמפיינים בתקופה. ריק = לא נטען.
+   */
+  moneyTotals?: {
+    spend: number;
+    revenue: number;
+    profit: number;
+    costPerLead: number | null;
+  } | null;
+  /**
+   * **התקופה שהמספרים שייכים לה, במילים.**
+   *
+   * בלי זה המסך מציג סכומי כסף בלי להגיד על איזה חודש -
+   * וזה בדיוק סוג המספר שמסתכלים עליו ומסיקים ממנו את
+   * המסקנה ההפוכה.
+   */
+  moneyLabel?: string | null;
 }) {
   const [showArchive, setShowArchive] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -194,6 +326,8 @@ export default function CampaignPicker({
           {c.note ? ` · ${c.note}` : ""}
         </div>
       </button>
+
+      {c.money ? <Money money={c.money} /> : null}
 
       <span
         style={{
@@ -342,6 +476,78 @@ export default function CampaignPicker({
           >
             כל הקמפיינים{totalLabel ? ` · ${totalLabel}` : ""}
           </button>
+
+          {moneyTotals ? (
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fit, minmax(96px, 1fr))",
+                gap: 7,
+                margin: "8px 0 4px",
+              }}
+            >
+              {[
+                { v: shekel(moneyTotals.spend), l: "הוצאה", c: undefined },
+                { v: shekel(moneyTotals.revenue), l: "הכנסה", c: undefined },
+                {
+                  v: signedShekel(moneyTotals.profit),
+                  l: "רווח",
+                  c:
+                    moneyTotals.profit > 0
+                      ? "#15803d"
+                      : moneyTotals.profit < 0
+                        ? "#b42318"
+                        : undefined,
+                },
+                {
+                  /** ריק ולא ₪0: בלי לידים אין עלות לליד */
+                  v:
+                    moneyTotals.costPerLead === null
+                      ? "—"
+                      : shekel(moneyTotals.costPerLead),
+                  l: "עלות לליד",
+                  c: undefined,
+                },
+              ].map((cell) => (
+                <div
+                  key={cell.l}
+                  style={{
+                    border: "1px solid #dbe3ea",
+                    background: "#fff",
+                    borderRadius: 11,
+                    padding: "8px 10px",
+                  }}
+                >
+                  <b
+                    style={{
+                      display: "block",
+                      fontSize: 15,
+                      lineHeight: 1.25,
+                      color: cell.c ?? "#0f172a",
+                    }}
+                  >
+                    {cell.v}
+                  </b>
+                  <span style={{ fontSize: 10.5, color: "#64748b" }}>
+                    {cell.l}
+                  </span>
+                </div>
+              ))}
+            </div>
+          ) : null}
+
+          {moneyLabel ? (
+            <div
+              style={{
+                fontSize: 11.5,
+                color: "#64748b",
+                marginBottom: 6,
+                textAlign: "center",
+              }}
+            >
+              {moneyLabel}
+            </div>
+          ) : null}
 
           {grouped.map((group) => (
             <div key={group.month}>

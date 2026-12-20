@@ -12,6 +12,8 @@ import { sendTemplate, shouldRetrySend } from "./texter";
 import { judgeSend } from "./send-result";
 import { syncTemplatesIfStale } from "./template-sync";
 import { fillChannels } from "./channel-fill";
+import { seedLostStatus } from "./status-seed";
+import { repairSupplierField } from "./supplier-repair";
 import { warnIfStuck } from "./sale-hold";
 import { ensureLeadIndex } from "./lead-index";
 import { findGap, importMissing, GAP_CHECK_EVERY_MINUTES } from "./facebook-gap";
@@ -606,6 +608,8 @@ export async function runDueJobs(limit = 50): Promise<RunSummary> {
      * שכישלון של אחת לא יבלע את השאר.
      */
     await fillChannels().catch(() => null);
+    await seedLostStatus().catch(() => null);
+    await repairSupplierField().catch(() => null);
     await ensureLeadIndex().catch(() => null);
     await warnIfStuck().catch(() => null);
     await syncTemplatesIfStale().catch(() => null);

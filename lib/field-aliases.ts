@@ -139,7 +139,121 @@ export function canonicalFieldOf(name: string): CanonicalField | null {
    * שאר השדות נשארים בהתאמה מדויקת בכוונה: "שם החברה" לא
    * אמור להיקלט כשם הלקוח.
    */
-  if (/ספק|supplier|provider/.test(key)) return "supplier_question";
+  if (SUPPLIER_NAME.test(key)) return "supplier_question";
+
+  return null;
+}
+
+/**
+ * ============================================================
+ *  איך מנוסחת שאלת הספק
+ * ============================================================
+ *
+ *  **הרשימה הזו גדלה אחרי שטופס חדש שבר אותה בשקט.**
+ *
+ *  הניסוח היה "מי חברת התקשורת שלכם היום?" - בלי המילה
+ *  "ספק" באף מקום. השאלה נשלחה, התשובה נשמרה, והשדה פשוט
+ *  לא זוהה: לא הוצג בשורה, **ולא נבדק מול לקוח קיים**.
+ *
+ *  לכן יש כאן שתי שכבות, ולא רשימה אחת שתישבר שוב:
+ *  הניסוחים המוכרים כאן, והתשובה עצמה למטה.
+ */
+/**
+ * **נכתב בלי רווחים בכוונה.** הבדיקה רצה על השם אחרי
+ * נרמול, ו-`normalizeFieldName` מוחק רווחים, קווים תחתונים
+ * וסימני פיסוק. דפוס עם רווח פשוט לא יתאים לעולם - וזו
+ * בדיוק הטעות שהכנסתי כאן ברגע הראשון, ושהבדיקות תפסו.
+ */
+const SUPPLIER_NAME =
+  /ספק|supplier|provider|חברתהתקשורת|חברתהכבלים|חברתהטלוויזיה|חברתטלוויזיה|איפהאתםהיום|מימספק|currentcompany/;
+
+/**
+ * ============================================================
+ *  השכבה השנייה: מזהים לפי התשובה
+ * ============================================================
+ *
+ *  **זו השכבה שלא תישבר בטופס הבא.** לא משנה איך תנסח את
+ *  השאלה - אם התשובה היא שם של חברת תקשורת, זו שאלת הספק.
+ *
+ *  הרשימה סגורה בכוונה, וההשוואה מדויקת ולא חלקית. סריקה
+ *  רחבה של ערכים כבר שברה כאן דברים בעבר: שמות הקמפיינים
+ *  והטפסים מכילים "yes" כמעט תמיד, והכל סומן כלקוח קיים.
+ */
+const SUPPLIER_VALUES = [
+  "הוט",
+  "hot",
+  "נקסט",
+  "next",
+  "הוט / נקסט",
+  "יס",
+  "yes",
+  "סטינג",
+  "sting",
+  "יס\\סטינג",
+  "יס/סטינג",
+  "פרטנר",
+  "partner",
+  "סלקום",
+  "cellcom",
+  "בזק",
+  "bezeq",
+  "free tv",
+  "פרי טיוי",
+  "רשת 13",
+  "אחר",
+  "ללא ספק",
+  "אחר / ללא ספק",
+  "אין",
+];
+
+const SUPPLIER_VALUE_SET = new Set(
+  SUPPLIER_VALUES.map((v) => normalizeFieldName(v))
+);
+
+/**
+ * שדות שלעולם אינם שאלת הספק, גם אם ערכם נראה כמו אחד.
+ *
+ * **בלי החריגה הזו הכל נשבר**: שמות הקמפיינים, העמודים
+ * והטפסים של העסק מכילים "yes" כמעט תמיד, וסריקה לפי ערך
+ * הייתה מסמנת כמעט כל ליד כלקוח קיים. זה כבר קרה.
+ */
+const NEVER_SUPPLIER = /campaign|adset|ad_|form|page|url|id$|_id|source|utm/i;
+
+export function isSupplierValue(value: string): boolean {
+  const key = normalizeFieldName(value);
+  if (!key) return false;
+  return SUPPLIER_VALUE_SET.has(key);
+}
+
+/**
+ * מוצא את שאלת הספק ברשומה שלמה: קודם לפי שם השדה, ואם
+ * אף שם לא זוהה - לפי התשובה.
+ *
+ * **נקודת האמת היחידה במערכת לשאלה הזו.** קודם היו שתי
+ * רשימות נפרדות - אחת כאן ואחת בזיהוי לקוח קיים - ושתיהן
+ * פספסו את אותו טופס חדש, כל אחת בדרכה.
+ */
+export function supplierFieldOf(
+  record: Record<string, unknown>
+): { key: string; value: string } | null {
+  const direct = record.supplier_question;
+  if (typeof direct === "string" && direct.trim()) {
+    return { key: "supplier_question", value: direct.trim() };
+  }
+
+  for (const [name, value] of Object.entries(record)) {
+    if (typeof value !== "string" || !value.trim()) continue;
+    if (canonicalFieldOf(name) === "supplier_question") {
+      return { key: name, value: value.trim() };
+    }
+  }
+
+  for (const [name, value] of Object.entries(record)) {
+    if (typeof value !== "string" || !value.trim()) continue;
+    if (NEVER_SUPPLIER.test(name)) continue;
+    if (canonicalFieldOf(name)) continue;
+    if (isSupplierValue(value)) return { key: name, value: value.trim() };
+  }
 
   return null;
 }
@@ -166,6 +280,20 @@ export function withCanonicalFields(
     if (out[canonical]?.trim()) continue;
 
     out[canonical] = value.trim();
+  }
+
+  /**
+   * ============================================================
+   *  שאלת הספק, גם כשאיש לא קרא לה כך
+   * ============================================================
+   *
+   *  רץ אחרי הלולאה: אם שום שם שדה לא זוהה כשאלת ספק,
+   *  התשובה עצמה מכריעה. ככה טופס עם ניסוח חדש עובד בלי
+   *  שאף אחד יצטרך לשים לב ולעדכן רשימה.
+   */
+  if (!out.supplier_question?.trim()) {
+    const found = supplierFieldOf(out);
+    if (found) out.supplier_question = found.value;
   }
 
   /**

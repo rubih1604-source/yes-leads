@@ -6,6 +6,7 @@ import { getSubStatusMap } from "@/lib/substatus";
 import { getRevenue } from "@/lib/revenue";
 import { getSettings } from "@/lib/settings";
 import { isExistingCustomer } from "@/lib/existing-customer";
+import { formAnswersLine } from "@/lib/form-answers";
 import { MY_LEADS_WHERE, leadsWhere } from "@/lib/channel";
 import {
   viewWhere,
@@ -316,7 +317,7 @@ export default async function HomePage({
       hasNote: Boolean(l.notes && l.notes.trim()),
       intakeAt: mineAt.toISOString(),
       campaign: extra.fb_campaign || extra.campaign || null,
-      supplier: extra.supplier_question || null,
+      supplier: formAnswersLine(extra) || extra.supplier_question || null,
       existingCustomer: isExistingCustomer(l.extra, l.status),
 
       /**

@@ -38,7 +38,12 @@ import {
   tooOld,
 } from "../lib/capi";
 import { bucketOf } from "../lib/lead-buckets";
-import { CAT_CLOSED, DEFAULT_STATUSES, type StatusDef } from "../lib/statuses";
+import {
+  CAT_CLOSED,
+  CAT_LOST,
+  DEFAULT_STATUSES,
+  type StatusDef,
+} from "../lib/statuses";
 
 let passed = 0;
 let failed = 0;
@@ -151,6 +156,8 @@ test("ארבעת השלבים ממופים כמו שסוכם", () => {
     "נסגר דאבל יס": "Converted",
     "נסגר רק יס": "Converted",
     "נסגר דאבל סטינג": "Converted",
+    /** קנה, אבל לא ממך - ולמטא זו בכל זאת המרה */
+    "נסגר אצל משווק אחר": "Converted",
   };
 
   for (const def of DEFAULT_STATUSES) {
@@ -185,6 +192,76 @@ test("**כל סטטוס בקטגוריית סגירות הוא סגירה, גם 
       `${name} לא נשלח כהמרה`
     );
   }
+});
+
+test("**נסגר אצל משווק אחר: המרה אצל מטא, לא סגירה אצלך**", () => {
+  /**
+   * ============================================================
+   *  שתי אמיתות שונות על אותו ליד, וזה בכוונה
+   * ============================================================
+   *
+   *  הליד הזה קנה - לא ממך. לכן:
+   *
+   *  - **במספרים שלך הוא לא סגירה.** אילו היה, אחוז
+   *    הסגירה היה מתנפח בעסקאות שהלכו למתחרה.
+   *  - **וגם לא "לא רלוונטי".** הקבוצה הזו מוחקת אותו
+   *    מהמכנה, והיה **מעלה** לך את האחוז בדיוק כמו
+   *    סגירה. שקר בכיוון ההפוך.
+   *  - **אבל למטא הוא נשלח כהמרה**, כי מבחינתה זה בדיוק
+   *    האדם שכדאי להמשיך להביא.
+   */
+  const lead = { status: "נסגר אצל משווק אחר" };
+
+  assert.equal(bucketOf(lead), "relevant", "יצא מהמכנה ועיוות את האחוז");
+  assert.notEqual(bucketOf(lead), "won", "נספר כסגירה שלך");
+  assert.equal(stageOf(lead).event, "Converted", "מטא לא מקבלת עליו המרה");
+
+  /** והסטטוס אכן קיים ברשימה, אחרת אי אפשר לבחור בו */
+  const def = DEFAULT_STATUSES.find((s) => s.name === "נסגר אצל משווק אחר");
+  assert.ok(def, "הסטטוס לא קיים ברשימת ברירת המחדל");
+  assert.equal(def?.won, undefined, "סומן כסגירה");
+  assert.equal(def?.category, CAT_LOST);
+});
+
+test("**החריג לא דולף לשום סטטוס אחר**", () => {
+  /**
+   * חריג שמתרחב בשקט הוא בדיוק מה שהופך מספר לשקר.
+   */
+  for (const def of DEFAULT_STATUSES) {
+    if (def.name === "נסגר אצל משווק אחר") continue;
+
+    const stage = stageOf({ status: def.name });
+    const bucket = bucketOf({ status: def.name });
+
+    assert.equal(
+      stage.event,
+      STAGES[bucket].event,
+      `"${def.name}" קיבל שלב שלא תואם את הקובייה שלו`
+    );
+  }
+});
+
+test("הסטטוס מותקן מהמנוע ולא מכפתור שצריך לזכור", () => {
+  /**
+   * רשימת ברירת המחדל נטענת רק כשהטבלה ריקה, ולכן סטטוס
+   * חדש לא מופיע לבדו במערכת שכבר רצה.
+   */
+  const seed = read("../lib/status-seed.ts");
+  const runnerSrc = read("../lib/runner.ts");
+
+  assert.ok(runnerSrc.includes("seedLostStatus"), "ההתקנה לא רצה מהמנוע");
+  assert.ok(
+    seed.includes("lostStatusSeededAt"),
+    "אין חותמת, והסטטוס ייווצר מחדש גם אחרי שתמחק אותו"
+  );
+  assert.ok(
+    seed.includes("won: false"),
+    "נוצר כסגירה, וזה יזייף את אחוז הסגירה"
+  );
+  assert.ok(
+    seed.includes("clearStatusCache"),
+    "הסטטוס לא יופיע עד שהמטמון יתפוגג"
+  );
 });
 
 test("מספר לא תקין נשלח כלא רלוונטי, גם בסטטוס חדש", () => {

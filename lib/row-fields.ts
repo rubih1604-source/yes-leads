@@ -33,7 +33,11 @@ export const ROW_FIELDS: RowFieldDef[] = [
   { key: "phone", label: "טלפון", hint: "לחיצה מחייגת" },
   { key: "intakeAt", label: "תאריך ושעת כניסה", hint: "" },
   { key: "subStatus", label: "תת-סטטוס", hint: "מה חשוב ללקוח" },
-  { key: "supplier", label: "ספק נוכחי", hint: "מתוך שאלת הספק" },
+  {
+    key: "supplier",
+    label: "תשובות מהטופס",
+    hint: "כל שאלה שהוספת לטופס, לא רק הספק",
+  },
   { key: "campaign", label: "קמפיין", hint: "מפייסבוק" },
   { key: "source", label: "מקור", hint: "" },
   { key: "package", label: "חבילה", hint: "" },

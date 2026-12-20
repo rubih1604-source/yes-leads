@@ -18,20 +18,23 @@
  *  ------------------------------------------------------------
  */
 
-/** השדות שנחשבים שאלת ספק */
-const SUPPLIER_KEYS = [
-  "supplier_question",
-  "supplier",
-  "ספק",
-  "ספק נוכחי",
-  "שאלת ספק",
-  "מי הספק",
-  "חברה נוכחית",
-  "חברת הכבלים",
-  "current_provider",
-  "provider",
-  "company",
-];
+/**
+ * ============================================================
+ *  הזיהוי יושב במקום אחד
+ * ============================================================
+ *
+ *  **כאן הייתה רשימה שנייה של שמות שדה, והיא עלתה ביוקר.**
+ *
+ *  טופס חדש ניסח את השאלה "מי חברת התקשורת שלכם היום?" -
+ *  בלי המילה "ספק". שתי הרשימות פספסו אותו, כל אחת בדרכה,
+ *  והתוצאה הייתה ש**לקוח קיים של יס מהטופס החדש לא סומן
+ *  כלקוח קיים בכלל**. לא בשורה, ולא בפילוח. התקשרת אליו,
+ *  ופייסבוק קיבלה עליו אות הפוך מהאמת.
+ *
+ *  לכן הזיהוי עבר ל-`field-aliases`, ושני המקומות קוראים
+ *  לו. רשימה שנייה היא רשימה שתתיישן לבד.
+ */
+import { supplierFieldOf } from "./field-aliases";
 
 /**
  * המילה צריכה לעמוד בפני עצמה, אבל כל סימן מפריד מתקבל:
@@ -47,25 +50,16 @@ const YES_ANSWER = new RegExp(
   "i"
 );
 
+/**
+ * התשובה בשאלת הספק, יהיה שמה אשר יהיה.
+ *
+ * הזיהוי עצמו חי ב-`field-aliases` ומשותף לכל המערכת.
+ */
 function supplierAnswerOf(extra: unknown): string | null {
   if (!extra || typeof extra !== "object" || Array.isArray(extra)) return null;
 
-  const record = extra as Record<string, unknown>;
-
-  for (const key of Object.keys(record)) {
-    const value = record[key];
-    if (typeof value !== "string" || !value.trim()) continue;
-
-    const normalized = key.trim().toLowerCase();
-    const isSupplierField = SUPPLIER_KEYS.some(
-      (k) =>
-        normalized === k.toLowerCase() || normalized.includes(k.toLowerCase())
-    );
-
-    if (isSupplierField) return value.trim();
-  }
-
-  return null;
+  const found = supplierFieldOf(extra as Record<string, unknown>);
+  return found ? found.value : null;
 }
 
 /** התשובה בשאלת הספק, אם קיימת */

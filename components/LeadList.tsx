@@ -621,6 +621,60 @@ export default function LeadList({
    *  ענק מלפני חצי שנה ישב בראש בזמן שמה שהעלית הבוקר
    *  נקבר באמצע. מה שרץ עכשיו הוא מה שאתה מחפש.
    */
+  /**
+   * ============================================================
+   *  הכסף של הקמפיינים, לתקופה שהמסך מציג
+   * ============================================================
+   *
+   *  **נטען רק כשפותחים את הרשימה**, ולא בכל טעינת מסך:
+   *  זו שאילתה על כל ההגעות וכל ההוצאה בטווח, ואין סיבה
+   *  לשלם עליה כשאף אחד לא מסתכל.
+   *
+   *  הטווח נשלח מכאן ולא נקבע בשרת, כי זה המסך שקובע מה
+   *  מוצג. הוצאה של חודש מול לידים של שנה היא רווח שנראה
+   *  אמין לגמרי ואין לו שום משמעות.
+   */
+  const [money, setMoney] = useState<{
+    rows: Map<string, NonNullable<CampaignRow["money"]>>;
+    totals: {
+      spend: number;
+      revenue: number;
+      profit: number;
+      costPerLead: number | null;
+    } | null;
+  }>({ rows: new Map(), totals: null });
+
+  useEffect(() => {
+    if (!campaignOpen) return;
+
+    const { start, end } = periodRange(period, rangeFrom, rangeTo);
+    const params = new URLSearchParams();
+
+    if (start !== null) params.set("from", new Date(start).toISOString());
+    if (end !== null) params.set("to", new Date(end).toISOString());
+
+    let alive = true;
+
+    (async () => {
+      const res = await fetch(`/api/campaign-money?${params}`).catch(() => null);
+      const json = await res?.json().catch(() => null);
+
+      if (!alive || !json || json.error || !Array.isArray(json.rows)) return;
+
+      const rows = new Map<string, NonNullable<CampaignRow["money"]>>();
+
+      for (const row of json.rows) {
+        if (typeof row?.name === "string") rows.set(row.name, row);
+      }
+
+      setMoney({ rows, totals: json.totals ?? null });
+    })();
+
+    return () => {
+      alive = false;
+    };
+  }, [campaignOpen, period, rangeFrom, rangeTo]);
+
   const campaigns = useMemo<CampaignRow[]>(() => {
     const map = new Map<
       string,
@@ -649,9 +703,10 @@ export default function LeadList({
         firstAt: new Date(v.first).toISOString(),
         lastAt: new Date(v.last).toISOString(),
         archived: archived.has(name),
+        money: money.rows.get(name) ?? null,
       }))
       .sort((a, b) => b.lastAt.localeCompare(a.lastAt));
-  }, [leads, archived]);
+  }, [leads, archived, money]);
 
   /** סיכום מהיר לקמפיין הנבחר - האם הוא שווה את הכסף */
   const campaignSummary = useMemo(() => {
@@ -705,7 +760,14 @@ export default function LeadList({
       if (key === "subStatus" && lead.subStatus)
         out.push({ key, text: lead.subStatus });
       else if (key === "supplier" && lead.supplier)
-        out.push({ key, text: `ספק: ${lead.supplier}` });
+        /**
+         * בלי הקידומת "ספק:".
+         *
+         * השדה הזה מציג עכשיו **כל** תשובה מהטופס ולא רק
+         * את שאלת הספק, ולכן קידומת קבועה הייתה מתארת
+         * לא נכון כל שאלה אחרת שתוסיף.
+         */
+        out.push({ key, text: lead.supplier });
       else if (key === "campaign" && lead.campaign)
         out.push({ key, text: lead.campaign });
       else if (key === "source" && lead.source)
@@ -1360,6 +1422,12 @@ export default function LeadList({
           onArchive={archiveCampaign}
           onClose={() => setCampaignOpen(false)}
           totalLabel={`${leads.length} לידים`}
+          moneyTotals={money.totals}
+          moneyLabel={
+            money.totals
+              ? `הוצאה, הכנסה ורווח לפי ${periodLabel(period, rangeFrom, rangeTo)}`
+              : null
+          }
         />
       )}
 
